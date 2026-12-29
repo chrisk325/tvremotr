@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -23,10 +25,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.tvremotr.app.BuildConfig
 import dev.tvremotr.app.R
+import dev.tvremotr.app.RemoteTileService
 import dev.tvremotr.app.data.Settings
 import dev.tvremotr.app.data.ThemeMode
 import dev.tvremotr.app.data.TypingMode
@@ -63,6 +67,19 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
                 if (hasWallpaperColors) {
                     Toggle(1, 2, R.drawable.ic_palette, "Wallpaper colors", "Match your home screen", settings.wallpaperColors) { on ->
                         onChange { it.copy(wallpaperColors = on) }
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val context = LocalContext.current
+                    GroupTitle("Quick settings")
+                    SettingCard(0, 1) {
+                        SettingText(R.drawable.ic_remote, "Remote tile", detail = "Open the remote from the quick settings panel")
+                        FilledTonalButton(
+                            onClick = { RemoteTileService.offer(context) },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Add tile") }
                     }
                 }
 

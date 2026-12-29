@@ -3,6 +3,7 @@ package dev.tvremotr.app
 import android.app.Application
 import android.os.Build
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.tvremotr.app.data.TvStore
@@ -46,9 +47,14 @@ class TvRemoteApp : Application() {
         }
         controller = TvController(scope, store, opener, discovery::tvs)
 
-        store.tvs.value.firstOrNull { it.id == store.lastTvId }?.let(controller::select)
+        store.tvs.value.firstOrNull { it.id == store.lastTvId }?.let(controller::restore)
         ProcessLifecycleOwner.get().lifecycle.addObserver(ForegroundConnection())
-        scope.launch { lan.available.collect { if (it) controller.connect() } }
+        scope.launch {
+            lan.available.collect { available ->
+                val inUse = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                if (available && inUse) controller.connect()
+            }
+        }
     }
 
     /** Stays connected only while the app is in use, with some grace for quick app switches. */

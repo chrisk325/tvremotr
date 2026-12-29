@@ -115,6 +115,11 @@ class TvController(
     private var recording: Job? = null
     private var voiceReady: CompletableDeferred<Int>? = null
 
+    /** Makes [tv] the active TV without connecting yet; quick settings can start the app unseen. */
+    fun restore(tv: SavedTv) {
+        _state.value = RemoteState(tv = tv)
+    }
+
     /** Makes [tv] the active TV and connects to it. */
     fun select(tv: SavedTv) {
         disconnect()

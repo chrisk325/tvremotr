@@ -22,6 +22,7 @@ need nothing installed.** Boxes without Google's remote service get a small comp
   captions, audio track, recording, color buttons, sleep and more behind the **⋯** button.
 - **App shortcuts**, including "add the app open on the TV".
 - The phone's **volume buttons** control the TV while the remote is open.
+- A **quick settings tile** that opens the remote.
 - Several TVs, automatic reconnect, and a TV that changes address is found again.
 - Material 3 Expressive design: wallpaper colors, light and dark, shape-morphing buttons, and layouts
   for small phones, landscape and tablets.
