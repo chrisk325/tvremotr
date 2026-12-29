@@ -22,7 +22,7 @@ class PhoneIdentity(val privateKey: PrivateKey, val certificate: X509Certificate
 
     companion object {
         /** Loads the identity from [dir], creating it on first use. */
-        fun loadOrCreate(dir: File, commonName: String): PhoneIdentity {
+        fun loadOrCreate(dir: File, name: String): PhoneIdentity {
             val keyFile = File(dir, "identity.key")
             val certFile = File(dir, "identity.crt")
             if (keyFile.exists() && certFile.exists()) {
@@ -32,7 +32,9 @@ class PhoneIdentity(val privateKey: PrivateKey, val certificate: X509Certificate
                     return PhoneIdentity(key, parseCertificate(certFile.readBytes()))
                 }
             }
-            return create(commonName).also {
+            // Unique per install, so a TV that looks phones up by name can't confuse two of them.
+            val suffix = "%08x".format(SecureRandom().nextInt())
+            return create("$name $suffix").also {
                 dir.mkdirs()
                 keyFile.writeBytes(it.privateKey.encoded)
                 certFile.writeBytes(it.certificate.encoded)

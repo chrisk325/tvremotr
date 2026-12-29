@@ -29,6 +29,10 @@ class FakeTv(identity: PhoneIdentity = PhoneIdentity.create("tv")) : Closeable {
     private val pairedPhones = CopyOnWriteArrayList<X509Certificate>()
     private val connections = CopyOnWriteArrayList<SSLSocket>()
 
+    /** Drops phones right after the handshake, without a reason. */
+    @Volatile
+    var hangsUp = false
+
     /** The code on the TV's screen. */
     @Volatile
     var code: String = ""
@@ -102,6 +106,7 @@ class FakeTv(identity: PhoneIdentity = PhoneIdentity.create("tv")) : Closeable {
     }
 
     private fun serve(socket: SSLSocket) {
+        if (hangsUp) return
         connections += socket
         socket.write(ProtoWriter().message(1) { int(1, 639); message(2) { string(1, "Fake") } }.toByteArray())
         check(socket.read().has(1))

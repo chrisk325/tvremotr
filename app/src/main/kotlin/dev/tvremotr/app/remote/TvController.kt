@@ -10,6 +10,7 @@ import dev.tvremotr.app.protocol.NotPairedException
 import dev.tvremotr.app.protocol.PhoneMessage
 import dev.tvremotr.app.protocol.REMOTE_PORT
 import dev.tvremotr.app.protocol.RemoteLink
+import dev.tvremotr.app.protocol.TvHungUpException
 import dev.tvremotr.app.protocol.TvIdentityChangedException
 import dev.tvremotr.app.protocol.TvKey
 import dev.tvremotr.app.protocol.TvMessage
@@ -104,6 +105,7 @@ class TvController(
     /** [currentLink] once the TV is ready for commands. */
     private var link: RemoteLink? = null
     private var failures = 0
+    private var hangUps = 0
     private val retryNow = Channel<Unit>(Channel.CONFLATED)
 
     private var imeCounter = 0
@@ -129,6 +131,7 @@ class TvController(
             return
         }
         failures = 0
+        hangUps = 0
         connection = scope.launch { stayConnected(tv.id) }
     }
 
@@ -252,6 +255,8 @@ class TvController(
                 when (e) {
                     is NotPairedException -> return stop(LinkStatus.NeedsPairing)
                     is TvIdentityChangedException -> return stop(LinkStatus.IdentityChanged)
+                    // Once can be a TV that's still starting up. Every time means it doesn't want us.
+                    is TvHungUpException -> if (++hangUps >= MAX_HANG_UPS) return stop(LinkStatus.NeedsPairing)
                 }
                 failures++
                 _state.update { it.copy(status = statusWhileConnecting(), textField = null) }
@@ -287,6 +292,7 @@ class TvController(
             is TvMessage.Started -> {
                 link = from
                 failures = 0
+                hangUps = 0
                 store.updateTv(tvId) { it.copy(fingerprint = from.tvFingerprint) }
                 _state.update {
                     it.copy(
@@ -323,6 +329,7 @@ class TvController(
     }
 
     private companion object {
+        const val MAX_HANG_UPS = 3
         const val RETRY_BASE_MS = 500L
         const val RETRY_MAX_MS = 8_000L
         const val VOICE_START_TIMEOUT_MS = 2_000L

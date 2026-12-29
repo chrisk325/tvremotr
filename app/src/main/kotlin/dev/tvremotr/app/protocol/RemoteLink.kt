@@ -1,6 +1,7 @@
 package dev.tvremotr.app.protocol
 
 import java.io.IOException
+import java.net.SocketTimeoutException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,9 @@ import kotlinx.coroutines.withContext
 
 /** The TV doesn't know this phone (any more), so it has to be paired. */
 class NotPairedException(cause: Throwable) : IOException("Pairing needed", cause)
+
+/** The TV dropped the connection before saying anything, usually because it rejected this phone. */
+class TvHungUpException(cause: Throwable) : IOException("The TV hung up", cause)
 
 /** Something else is answering at the TV's address, or the TV was reset. */
 class TvIdentityChangedException : IOException("The TV's identity has changed")
@@ -69,6 +73,10 @@ class RemoteLink private constructor(private val socket: SSLSocket) {
             } catch (e: SSLException) {
                 // With TLS 1.3 the TV's rejection of our certificate only shows up on first read.
                 throw if (heardFromTv) e else NotPairedException(e)
+            } catch (e: SocketTimeoutException) {
+                throw e
+            } catch (e: IOException) {
+                throw if (heardFromTv) e else TvHungUpException(e)
             }
             heardFromTv = true
             val message = TvMessage.parse(data)

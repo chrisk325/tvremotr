@@ -2,6 +2,7 @@ package dev.tvremotr.app.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -25,5 +26,12 @@ class PhoneIdentityTest {
         val second = PhoneIdentity.loadOrCreate(folder.root, "TV Remotr")
         assertArrayEquals(first.certificate.encoded, second.certificate.encoded)
         assertArrayEquals(first.privateKey.encoded, second.privateKey.encoded)
+    }
+
+    @Test
+    fun `two phones have different names`() {
+        val one = PhoneIdentity.loadOrCreate(folder.newFolder(), "TV Remotr").certificate
+        val other = PhoneIdentity.loadOrCreate(folder.newFolder(), "TV Remotr").certificate
+        assertNotEquals(one.subjectX500Principal, other.subjectX500Principal)
     }
 }

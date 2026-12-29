@@ -69,6 +69,14 @@ class TvControllerTest {
     }
 
     @Test
+    fun `a TV that keeps hanging up needs pairing too`() {
+        tv.trust(phone.certificate)
+        tv.hangsUp = true
+        select()
+        awaitStatus(LinkStatus.NeedsPairing)
+    }
+
+    @Test
     fun `sends taps, holds and app launches`() {
         connect()
         onMain {
