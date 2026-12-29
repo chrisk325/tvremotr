@@ -11,10 +11,11 @@ import dev.tvremotr.app.TvRemoteApp
 import dev.tvremotr.app.data.AppShortcut
 import dev.tvremotr.app.data.DiscoveredTv
 import dev.tvremotr.app.data.SavedTv
+import dev.tvremotr.app.net.PairingObstacle
+import dev.tvremotr.app.net.diagnosePairing
 import dev.tvremotr.app.protocol.PairingSession
 import dev.tvremotr.app.protocol.WrongCodeException
 import java.io.IOException
-import java.net.ConnectException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -89,17 +90,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     opened
                 }
                 pairing = PairingState.EnterCode()
-            } catch (e: ConnectException) {
-                pairing = PairingState.Failed(
-                    "${tv.name} answered, but isn't accepting remotes. Check that it runs Android TV or Google TV.",
-                )
             } catch (e: IOException) {
-                pairing = PairingState.Failed(
-                    "Couldn't reach ${tv.name}. Make sure it's on and connected to the same network as this phone.",
-                )
+                val obstacle = diagnosePairing(tv.host, app.lan.socketFactories())
+                pairing = PairingState.Failed(explain(obstacle, tv))
             }
         }
     }
+
+    private fun explain(obstacle: PairingObstacle, tv: DiscoveredTv): String = when (obstacle) {
+        PairingObstacle.NothingThere ->
+            "Nothing answers at ${tv.host}. Check the address on the TV, and that the TV is on and on the same " +
+                "network as this phone. Guest Wi-Fi keeps devices apart."
+        PairingObstacle.NotATv ->
+            "There's a device at ${tv.host}, but it doesn't look like an Android TV. It may be something else on " +
+                "your network, so check the address on the TV itself."
+        PairingObstacle.RemoteServiceOff ->
+            "Found an Android or Cast device at ${tv.host}, but its remote service isn't running. On the TV, update " +
+                "or enable \"Android TV Remote Service\" in the Play Store or under Settings → Apps → Show system " +
+                "apps, then restart the TV."
+        PairingObstacle.PairingOff ->
+            "The TV's remote service is running but won't pair. On the TV, go to Settings → Apps → Show system " +
+                "apps → Android TV Remote Service, clear its storage, then restart the TV."
+        PairingObstacle.Samsung -> otherSystem("a Samsung TV")
+        PairingObstacle.Lg -> otherSystem("an LG TV")
+        PairingObstacle.Roku -> otherSystem("a Roku")
+        PairingObstacle.Unknown -> "${tv.name} was found but stopped responding. Restart the TV and try again."
+    }
+
+    private fun otherSystem(device: String) =
+        "This looks like $device. This remote only works with Android TV and Google TV."
 
     fun submitCode(code: String) {
         val tv = pairingTv ?: return
