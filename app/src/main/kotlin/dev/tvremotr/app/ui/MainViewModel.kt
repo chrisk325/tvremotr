@@ -13,8 +13,8 @@ import dev.tvremotr.app.data.DiscoveredTv
 import dev.tvremotr.app.data.SavedTv
 import dev.tvremotr.app.net.PairingObstacle
 import dev.tvremotr.app.net.diagnosePairing
-import dev.tvremotr.app.protocol.PairingSession
-import dev.tvremotr.app.protocol.WrongCodeException
+import dev.tvremotr.protocol.PairingSession
+import dev.tvremotr.protocol.WrongCodeException
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,12 +102,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Nothing answers at ${tv.host}. Check the address on the TV, and that the TV is on and on the same " +
                 "network as this phone. Guest Wi-Fi keeps devices apart."
         PairingObstacle.NotATv ->
-            "There's a device at ${tv.host}, but it doesn't look like an Android TV. It may be something else on " +
-                "your network, so check the address on the TV itself."
+            "The device at ${tv.host} has no built-in remote service. If it runs Android, install the TV Remotr " +
+                "Receiver app on it and it will appear in the list by itself. If that isn't your TV, check the " +
+                "address on the TV."
         PairingObstacle.RemoteServiceOff ->
-            "Found an Android or Cast device at ${tv.host}, but its remote service isn't running. On the TV, update " +
-                "or enable \"Android TV Remote Service\" in the Play Store or under Settings → Apps → Show system " +
-                "apps, then restart the TV."
+            "Found an Android or Cast device at ${tv.host}, but its remote service isn't running. On the TV, enable " +
+                "\"Android TV Remote Service\" under Settings → Apps → Show system apps and restart it. If it " +
+                "doesn't have that, install the TV Remotr Receiver app on it instead."
         PairingObstacle.PairingOff ->
             "The TV's remote service is running but won't pair. On the TV, go to Settings → Apps → Show system " +
                 "apps → Android TV Remote Service, clear its storage, then restart the TV."

@@ -1,6 +1,5 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
-import android.annotation.SuppressLint
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -30,7 +29,7 @@ class TvSocketOpener(
     /** Factories to try in order; lets the app prefer the Wi-Fi/Ethernet network over cellular. */
     private val socketFactories: () -> List<SocketFactory> = { listOf(SocketFactory.getDefault()) },
     /** Loads this phone's identity. Slow the first time, so it only runs when a socket is opened. */
-    loadIdentity: () -> PhoneIdentity,
+    loadIdentity: () -> Identity,
 ) {
     private val identity by lazy(loadIdentity)
     private val sslContext by lazy {
@@ -85,15 +84,17 @@ val SSLSocket.tvCertificate: X509Certificate
 fun X509Certificate.keyFingerprint(): String =
     MessageDigest.getInstance("SHA-256").digest(publicKey.encoded).joinToString("") { "%02x".format(it) }
 
-private class IdentityKeyManager(private val identity: PhoneIdentity) : X509ExtendedKeyManager() {
+internal class IdentityKeyManager(private val identity: Identity) : X509ExtendedKeyManager() {
     // TVs list no acceptable issuers we could match, so always offer the one certificate we have.
     override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) = ALIAS
     override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?) = ALIAS
     override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf(ALIAS)
     override fun getCertificateChain(alias: String?): Array<X509Certificate> = arrayOf(identity.certificate)
     override fun getPrivateKey(alias: String?): PrivateKey = identity.privateKey
-    override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
-    override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+    override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?) =
+        if (keyType == "RSA") arrayOf(ALIAS) else null
+    override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?) =
+        if (keyType == "RSA") ALIAS else null
 
     private companion object {
         const val ALIAS = "phone"
@@ -101,7 +102,6 @@ private class IdentityKeyManager(private val identity: PhoneIdentity) : X509Exte
 }
 
 /** Accepts any chain during the handshake; callers check the key against the remembered one. */
-@SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
 private object AcceptAnyTv : X509TrustManager {
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit

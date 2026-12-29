@@ -1,7 +1,7 @@
 package dev.tvremotr.app.net
 
-import dev.tvremotr.app.protocol.PAIRING_PORT
-import dev.tvremotr.app.protocol.REMOTE_PORT
+import dev.tvremotr.protocol.PAIRING_PORT
+import dev.tvremotr.protocol.REMOTE_PORT
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress

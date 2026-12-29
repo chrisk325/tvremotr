@@ -6,11 +6,11 @@ import dev.tvremotr.app.data.DiscoveredTv
 import dev.tvremotr.app.data.SavedTv
 import dev.tvremotr.app.data.TvStore
 import dev.tvremotr.app.data.TypingMode
-import dev.tvremotr.app.protocol.PairingSession
-import dev.tvremotr.app.protocol.PhoneIdentity
-import dev.tvremotr.app.protocol.TvKey
-import dev.tvremotr.app.protocol.TvSocketOpener
-import dev.tvremotr.app.protocol.WrongCodeException
+import dev.tvremotr.protocol.PairingSession
+import dev.tvremotr.protocol.Identity
+import dev.tvremotr.protocol.TvKey
+import dev.tvremotr.protocol.TvSocketOpener
+import dev.tvremotr.protocol.WrongCodeException
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +37,7 @@ import org.robolectric.annotation.Config
 class TvControllerTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
-    private val phone = PhoneIdentity.create("phone")
+    private val phone = Identity.create("phone")
     private val opener = TvSocketOpener { phone }
     private val store = TvStore(ApplicationProvider.getApplicationContext<Context>())
     private val nearby = MutableStateFlow<List<DiscoveredTv>>(emptyList())

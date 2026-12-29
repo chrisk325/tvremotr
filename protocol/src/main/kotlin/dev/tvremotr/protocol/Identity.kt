@@ -1,4 +1,4 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -15,21 +15,21 @@ import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 
 /**
- * The key and self-signed certificate that identify this phone to TVs. A TV remembers the
- * certificate it paired with, so this has to stay stable for the lifetime of the install.
+ * The key and self-signed certificate that identify a phone or TV to the other side, which
+ * remembers them after pairing. They have to stay stable for the lifetime of the install.
  */
-class PhoneIdentity(val privateKey: PrivateKey, val certificate: X509Certificate) {
+class Identity(val privateKey: PrivateKey, val certificate: X509Certificate) {
 
     companion object {
         /** Loads the identity from [dir], creating it on first use. */
-        fun loadOrCreate(dir: File, name: String): PhoneIdentity {
+        fun loadOrCreate(dir: File, name: String): Identity {
             val keyFile = File(dir, "identity.key")
             val certFile = File(dir, "identity.crt")
             if (keyFile.exists() && certFile.exists()) {
                 runCatching {
                     val key = KeyFactory.getInstance("RSA")
                         .generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
-                    return PhoneIdentity(key, parseCertificate(certFile.readBytes()))
+                    return Identity(key, parseCertificate(certFile.readBytes()))
                 }
             }
             // Unique per install, so a TV that looks phones up by name can't confuse two of them.
@@ -41,9 +41,9 @@ class PhoneIdentity(val privateKey: PrivateKey, val certificate: X509Certificate
             }
         }
 
-        fun create(commonName: String): PhoneIdentity {
+        fun create(commonName: String): Identity {
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-            return PhoneIdentity(pair.private, parseCertificate(selfSign(pair, commonName)))
+            return Identity(pair.private, parseCertificate(selfSign(pair, commonName)))
         }
 
         private fun parseCertificate(der: ByteArray) =

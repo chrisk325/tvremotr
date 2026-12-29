@@ -1,4 +1,4 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
 import java.io.IOException
 import java.net.SocketTimeoutException

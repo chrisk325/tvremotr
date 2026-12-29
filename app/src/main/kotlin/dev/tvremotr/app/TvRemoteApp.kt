@@ -8,8 +8,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.tvremotr.app.data.TvStore
 import dev.tvremotr.app.net.LanNetwork
 import dev.tvremotr.app.net.TvDiscovery
-import dev.tvremotr.app.protocol.PhoneIdentity
-import dev.tvremotr.app.protocol.TvSocketOpener
+import dev.tvremotr.protocol.Identity
+import dev.tvremotr.protocol.TvSocketOpener
 import dev.tvremotr.app.remote.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +42,7 @@ class TvRemoteApp : Application() {
         discovery = TvDiscovery(this)
         opener = TvSocketOpener(lan::socketFactories) {
             // Kept out of backups: a restored copy would impersonate the old phone.
-            PhoneIdentity.loadOrCreate(noBackupFilesDir, "TV Remotr")
+            Identity.loadOrCreate(noBackupFilesDir, "TV Remotr")
         }
         controller = TvController(scope, store, opener, discovery::tvs)
 

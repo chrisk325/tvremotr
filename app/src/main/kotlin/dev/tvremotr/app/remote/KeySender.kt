@@ -1,6 +1,6 @@
 package dev.tvremotr.app.remote
 
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 
 /** Where buttons send their keys. */
 interface KeySender {

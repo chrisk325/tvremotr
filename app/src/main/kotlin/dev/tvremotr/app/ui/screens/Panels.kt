@@ -56,8 +56,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import dev.tvremotr.app.R
-import dev.tvremotr.app.protocol.TvKey
-import dev.tvremotr.app.protocol.TvTextField
+import dev.tvremotr.protocol.TvKey
+import dev.tvremotr.protocol.TvTextField
 import dev.tvremotr.app.remote.VoiceState
 import dev.tvremotr.app.ui.components.ActionButton
 import dev.tvremotr.app.ui.components.KeyButton

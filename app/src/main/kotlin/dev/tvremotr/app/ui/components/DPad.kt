@@ -40,7 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import dev.tvremotr.app.R
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import kotlin.math.abs
 import kotlin.math.hypot
 

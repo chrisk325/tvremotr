@@ -14,7 +14,7 @@ import dev.tvremotr.app.data.DiscoveredTv
 import dev.tvremotr.app.data.SavedTv
 import dev.tvremotr.app.data.Settings
 import dev.tvremotr.app.data.ThemeMode
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.remote.KeySender
 import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.RemoteState

@@ -1,7 +1,7 @@
 # TV Remotr
 
-A sleek Android remote for any Android TV or Google TV, over your home network. **There is nothing to
-install on the TV.**
+A sleek Android remote for any Android TV, Google TV or Android TV box, over your home network. **Most TVs
+need nothing installed.** Boxes without Google's remote service get a small companion app, the receiver.
 
 <p>
   <img src="docs/screenshots/remote-light.png" width="24%" alt="Remote, light theme">
@@ -34,6 +34,18 @@ You need a phone with Android 8.0 or newer. Build the APK (below), copy it to th
 2. Turn the TV on, open TV Remotr and tap your TV.
 3. Type the 6-character code that appears on the TV.
 
+### If the TV isn't found: the receiver
+
+Certified Android TVs have a remote service built in. Many cheap boxes, and phones or tablets used as a TV,
+don't. For those, install **TV Remotr Receiver** on the TV (for example from a USB stick) and open it:
+
+1. **Allow button presses:** turn on TV Remotr Receiver under Accessibility.
+2. **Use the phone's keyboard:** enable TV Remotr keyboard, then select it.
+
+The TV then appears in the phone app by itself, and pairs with a code like any other. It starts with the TV.
+The receiver works on Android 5.0 and newer. It can't do voice search, and which extra keys work depends on
+the app in front. If the TV already has Google's service, the receiver says so and can be uninstalled.
+
 ### If something doesn't work
 
 | Problem | Try |
@@ -51,8 +63,8 @@ It doesn't work with TVs that don't run Android TV or Google TV (Samsung Tizen, 
 Needs JDK 17+ and the Android SDK, or just open the project in Android Studio.
 
 ```sh
-./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest # unit, protocol and UI tests; screenshots go to app/build/screenshots
+./gradlew assembleRelease   # app/build/outputs/apk/release and receiver/build/outputs/apk/release
+./gradlew testDebugUnitTest :protocol:test # unit, protocol and UI tests; screenshots go to app/build/screenshots
 ./gradlew connectedDebugAndroidTest # discovery test, on a device or emulator
 ```
 
@@ -73,9 +85,13 @@ TV Remotr speaks the same protocol (version 2):
 The phone's key never leaves the phone, and the app remembers the TV's key, so another device can't pose as
 the TV later. The app talks only to the TV; there are no servers, accounts or analytics.
 
+The receiver implements the TV's side of the same protocol, so the phone app can't tell the difference. It
+presses keys through Android's accessibility and keyboard services, the only ways an ordinary app may.
+
 ```
+protocol/     wire format, TLS, pairing, and both ends of the connection
+receiver/     the companion app for TVs without a remote service
 app/src/main/kotlin/dev/tvremotr/app/
-  protocol/   wire format, TLS, pairing, the connection
   remote/     keeps the connection alive; typing and voice
   net/        discovery and Wi-Fi/Ethernet routing
   data/       paired TVs, shortcuts, settings

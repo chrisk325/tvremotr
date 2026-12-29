@@ -1,7 +1,7 @@
 package dev.tvremotr.app.ui
 
 import androidx.compose.ui.geometry.Offset
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.ui.components.dpadKeyAt
 import dev.tvremotr.app.ui.screens.isAddress
 import dev.tvremotr.app.ui.screens.suggestedName

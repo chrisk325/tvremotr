@@ -36,7 +36,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import dev.tvremotr.app.R
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import kotlin.math.abs
 
 /** Swiping moves the TV's focus one step per [STEP]; tapping selects; holding is a long press. */

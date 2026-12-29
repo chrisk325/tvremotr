@@ -11,7 +11,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.ui.AppRoot
 import dev.tvremotr.app.ui.MainViewModel

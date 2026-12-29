@@ -1,4 +1,4 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
 /** Android key codes the remote can send. Codes match `android.view.KeyEvent`. */
 enum class TvKey(val code: Int) {
@@ -28,6 +28,8 @@ enum class TvKey(val code: Int) {
             '[' to LeftBracket, ']' to RightBracket, '\\' to Backslash, ';' to Semicolon,
             '\'' to Apostrophe, '/' to Slash, '@' to At, '#' to Pound, '*' to Star, '+' to Plus,
         )
+
+        fun fromCode(code: Int): TvKey? = byCode[code]
 
         fun digit(n: Int): TvKey = byCode.getValue(Num0.code + n)
 

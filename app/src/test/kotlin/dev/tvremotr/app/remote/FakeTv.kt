@@ -1,11 +1,11 @@
 package dev.tvremotr.app.remote
 
-import dev.tvremotr.app.protocol.PhoneIdentity
-import dev.tvremotr.app.protocol.ProtoMessage
-import dev.tvremotr.app.protocol.ProtoWriter
-import dev.tvremotr.app.protocol.frame
-import dev.tvremotr.app.protocol.pairingSecret
-import dev.tvremotr.app.protocol.readFrame
+import dev.tvremotr.protocol.Identity
+import dev.tvremotr.protocol.ProtoMessage
+import dev.tvremotr.protocol.ProtoWriter
+import dev.tvremotr.protocol.frame
+import dev.tvremotr.protocol.pairingSecret
+import dev.tvremotr.protocol.readFrame
 import java.io.Closeable
 import java.io.IOException
 import java.security.KeyStore
@@ -24,7 +24,7 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 /** Behaves like the remote service on a TV: pairs phones, then only talks to those it paired. */
-class FakeTv(identity: PhoneIdentity = PhoneIdentity.create("tv")) : Closeable {
+class FakeTv(identity: Identity = Identity.create("tv")) : Closeable {
     private val certificate = identity.certificate
     private val pairedPhones = CopyOnWriteArrayList<X509Certificate>()
     private val connections = CopyOnWriteArrayList<SSLSocket>()

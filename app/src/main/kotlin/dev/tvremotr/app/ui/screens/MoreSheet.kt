@@ -31,7 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.tvremotr.app.R
 import dev.tvremotr.app.data.AppShortcut
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.ui.components.CaptionedButton
 import dev.tvremotr.app.ui.components.LocalKeySender
 import dev.tvremotr.app.ui.components.Symbol

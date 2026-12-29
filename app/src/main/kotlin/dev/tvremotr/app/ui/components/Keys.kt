@@ -50,7 +50,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.remote.KeySender
 
 val LocalKeySender = staticCompositionLocalOf<KeySender> { error("No KeySender provided") }

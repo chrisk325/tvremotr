@@ -1,4 +1,4 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
 /** Capability bits exchanged in the configure message. */
 object Feature {
@@ -114,6 +114,47 @@ object PhoneMessage {
     /** Opens a deep link, or an app by package name when [link] has no scheme. */
     fun launch(link: String): ByteArray = build {
         message(90) { string(1, if (':' in link) link else "market://launch?id=$link") }
+    }
+
+    private fun build(block: ProtoWriter.() -> Unit) = ProtoWriter().apply(block).toByteArray()
+}
+
+/** Messages a TV sends on the remote port; the counterparts of [TvMessage]. */
+object TvReply {
+    fun configure(features: Int, model: String, vendor: String): ByteArray = build {
+        message(1) {
+            int(1, features)
+            message(2) {
+                string(1, model)
+                string(2, vendor)
+            }
+        }
+    }
+
+    fun setActive(): ByteArray = build { message(2) {} }
+    fun ping(value: Int): ByteArray = build { message(8) { int(1, value) } }
+    fun started(isOn: Boolean): ByteArray = build { message(40) { int(1, if (isOn) 1 else 0) } }
+
+    fun volume(level: Int, max: Int, muted: Boolean): ByteArray = build {
+        message(50) {
+            int(6, max)
+            int(7, level)
+            int(8, if (muted) 1 else 0)
+        }
+    }
+
+    fun appFocus(packageName: String): ByteArray = build {
+        message(20) { message(1) { int(1, 1); string(12, packageName) } }
+    }
+
+    fun showKeyboard(field: TvTextField): ByteArray = build {
+        message(22) {
+            message(2) {
+                int(1, field.counter)
+                string(2, field.value)
+                string(6, field.label)
+            }
+        }
     }
 
     private fun build(block: ProtoWriter.() -> Unit) = ProtoWriter().apply(block).toByteArray()

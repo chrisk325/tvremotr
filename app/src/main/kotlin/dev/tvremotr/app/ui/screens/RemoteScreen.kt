@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.tvremotr.app.R
 import dev.tvremotr.app.data.AppShortcut
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.RemoteState
 import dev.tvremotr.app.remote.TvVolume

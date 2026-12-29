@@ -51,7 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import dev.tvremotr.app.protocol.PAIRING_CODE_LENGTH
+import dev.tvremotr.protocol.PAIRING_CODE_LENGTH
 import dev.tvremotr.app.ui.PairingState
 
 @Composable

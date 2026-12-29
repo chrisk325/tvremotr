@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.tvremotr.app.R
-import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.protocol.TvKey
 
 /** Digits for channel numbers and PINs, plus delete and enter. */
 @Composable

@@ -1,4 +1,4 @@
-package dev.tvremotr.app.protocol
+package dev.tvremotr.protocol
 
 import java.io.Closeable
 import java.io.IOException
@@ -70,18 +70,20 @@ const val PAIRING_CODE_LENGTH = 6
 fun pairingSecret(code: String, phone: X509Certificate, tv: X509Certificate): ByteArray {
     if (code.length != PAIRING_CODE_LENGTH || code.any { it.digitToIntOrNull(16) == null }) throw WrongCodeException()
     val bytes = code.chunked(2) { it.toString().toInt(16).toByte() }
-    val hash = MessageDigest.getInstance("SHA-256").run {
-        for (cert in listOf(phone, tv)) {
-            val key = cert.publicKey as? RSAPublicKey ?: throw IOException("The TV uses an unsupported key type")
-            update(key.modulus.toUnsignedBytes())
-            update(key.publicExponent.toUnsignedBytes())
-        }
-        update(bytes.drop(1).toByteArray())
-        digest()
-    }
+    val hash = pairingHash(phone, tv, bytes.drop(1).toByteArray())
     if (hash[0] != bytes[0]) throw WrongCodeException()
     return hash
 }
+
+internal fun pairingHash(phone: X509Certificate, tv: X509Certificate, nonce: ByteArray): ByteArray =
+    MessageDigest.getInstance("SHA-256").run {
+        for (cert in listOf(phone, tv)) {
+            val key = cert.publicKey as? RSAPublicKey ?: throw IOException("Unsupported key type")
+            update(key.modulus.toUnsignedBytes())
+            update(key.publicExponent.toUnsignedBytes())
+        }
+        digest(nonce)
+    }
 
 private fun java.math.BigInteger.toUnsignedBytes(): ByteArray =
     toByteArray().let { if (it.size > 1 && it[0] == 0.toByte()) it.copyOfRange(1, it.size) else it }
@@ -91,6 +93,7 @@ object PairingMessage {
     const val STATUS_BAD_SECRET = 402
 
     private const val ROLE_INPUT = 1
+    private const val ROLE_OUTPUT = 2
     private const val ENCODING_HEX = 3
 
     fun request(phoneName: String): ByteArray = build {
@@ -114,6 +117,18 @@ object PairingMessage {
         }
     }
 
+    // The TV's side.
+    fun requestAck(): ByteArray = build { message(11) {} }
+    fun tvOptions(): ByteArray = build {
+        message(20) {
+            message(1) { hexEncoding() }
+            int(3, ROLE_OUTPUT)
+        }
+    }
+    fun configurationAck(): ByteArray = build { message(31) {} }
+    fun secretAck(secret: ByteArray): ByteArray = build { message(41) { bytes(1, secret) } }
+    fun badSecret(): ByteArray = build(STATUS_BAD_SECRET) {}
+
     fun secret(secret: ByteArray): ByteArray = build { message(40) { bytes(1, secret) } }
 
     private fun ProtoWriter.hexEncoding() {
@@ -121,9 +136,9 @@ object PairingMessage {
         int(2, PAIRING_CODE_LENGTH)
     }
 
-    private fun build(block: ProtoWriter.() -> Unit): ByteArray = ProtoWriter().apply {
+    private fun build(status: Int = STATUS_OK, block: ProtoWriter.() -> Unit): ByteArray = ProtoWriter().apply {
         int(1, 2) // protocol version
-        int(2, STATUS_OK)
+        int(2, status)
         block()
     }.toByteArray()
 }
