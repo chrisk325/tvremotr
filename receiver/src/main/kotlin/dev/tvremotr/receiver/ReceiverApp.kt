@@ -17,6 +17,7 @@ import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.Identity
 import dev.tvremotr.protocol.KeyDirection
 import dev.tvremotr.protocol.REMOTE_PORT
+import dev.tvremotr.protocol.TvApp
 import dev.tvremotr.protocol.TvBackend
 import dev.tvremotr.protocol.TvReply
 import dev.tvremotr.protocol.TvServer
@@ -65,7 +66,8 @@ class ReceiverApp : Application(), TvBackend {
     val deviceName: String
         get() = Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-    override val features = Feature.PING or Feature.KEY or Feature.IME or Feature.POWER or Feature.VOLUME or Feature.APP_LINK
+    override val features = Feature.PING or Feature.KEY or Feature.IME or Feature.POWER or Feature.VOLUME or
+        Feature.APP_LINK or Feature.APP_LIST
     override val model: String get() = Build.MODEL
     override val vendor: String get() = Build.MANUFACTURER
 
@@ -150,6 +152,14 @@ class ReceiverApp : Application(), TvBackend {
     }
 
     override fun currentState(): List<ByteArray> = listOfNotNull(volumeMessage(), currentApp?.let(TvReply::appFocus))
+
+    override fun installedApps(): List<TvApp> =
+        listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
+            .flatMap { packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
+            .distinctBy { it.activityInfo.packageName }
+            .filter { it.activityInfo.packageName != packageName }
+            .map { TvApp(it.activityInfo.packageName, it.activityInfo.applicationInfo.loadLabel(packageManager).toString()) }
+            .sortedBy { it.name.lowercase() }
 
     override fun onKey(code: Int, direction: KeyDirection) {
         main.post { input.onKey(code, direction) }

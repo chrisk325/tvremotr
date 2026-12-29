@@ -20,6 +20,7 @@ import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.RemoteState
 import dev.tvremotr.app.remote.TvVolume
 import dev.tvremotr.app.ui.components.LocalKeySender
+import dev.tvremotr.app.ui.screens.AppChoices
 import dev.tvremotr.app.ui.screens.DevicesScreen
 import dev.tvremotr.app.ui.screens.MoreContent
 import dev.tvremotr.app.ui.screens.PadMode
@@ -86,7 +87,7 @@ class ScreenshotTest {
     fun tablet() = shoot("remote-tablet") { RemoteScreen(connected, DefaultApps, RemoteActions()) }
 
     @Test
-    fun more() = shoot("more") { MoreContent(DefaultApps, null, {}, {}, {}) }
+    fun more() = shoot("more") { MoreContent(DefaultApps, AppChoices(emptyList(), complete = false, loading = false), {}, {}, {}, {}) }
 
     @Test
     fun devices() = shoot("devices") {

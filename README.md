@@ -20,7 +20,8 @@ need nothing installed.** Boxes without Google's remote service get a small comp
 - **Voice search** through the phone's microphone, on TVs that support it.
 - Power, back, home, menu, volume, mute, channels and media controls, plus input, HDMI 1–4, guide, info,
   captions, audio track, recording, color buttons, sleep and more behind the **⋯** button.
-- **App shortcuts**, including "add the app open on the TV".
+- **App shortcuts** picked from the apps on the TV. The full list needs the receiver app; Google's built-in
+  service doesn't share it, so other TVs offer the apps they were seen using.
 - The phone's **volume buttons** control the TV while the remote is open.
 - A **quick settings tile** that opens the remote.
 - Several TVs, automatic reconnect, and a TV that changes address is found again.

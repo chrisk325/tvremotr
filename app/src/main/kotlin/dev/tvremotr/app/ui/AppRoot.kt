@@ -42,6 +42,7 @@ import dev.tvremotr.app.ui.screens.RemoteActions
 import dev.tvremotr.app.ui.screens.RemoteScreen
 import dev.tvremotr.app.ui.screens.SettingsScreen
 import dev.tvremotr.app.ui.screens.VoicePanel
+import dev.tvremotr.app.ui.screens.appChoices
 import dev.tvremotr.app.ui.theme.TvRemoteTheme
 import kotlinx.coroutines.launch
 
@@ -98,6 +99,7 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
     val state by controller.state.collectAsStateWithLifecycle()
     val voice by controller.voice.collectAsStateWithLifecycle()
     val apps by viewModel.store.apps.collectAsStateWithLifecycle()
+    val seenApps by viewModel.store.seenApps.collectAsStateWithLifecycle()
 
     var typing by rememberSaveable { mutableStateOf(false) }
     var showingMore by rememberSaveable { mutableStateOf(false) }
@@ -161,7 +163,8 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
     if (showingMore) {
         MoreSheet(
             apps = apps,
-            currentApp = state.currentApp,
+            choices = appChoices(state, seenApps),
+            onChoose = controller::requestApps,
             onLaunch = {
                 controller.launch(it.link)
                 showingMore = false

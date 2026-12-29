@@ -164,8 +164,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Replaces a shortcut of the same name, so picking the TV's own Netflix doesn't leave two. */
     fun addApp(app: AppShortcut) {
-        store.setApps(store.apps.value.filterNot { it.link == app.link } + app)
+        store.setApps(store.apps.value.filterNot { it.link == app.link || it.name.equals(app.name, ignoreCase = true) } + app)
     }
 
     fun removeApp(app: AppShortcut) = store.setApps(store.apps.value - app)

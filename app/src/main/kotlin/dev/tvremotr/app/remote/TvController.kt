@@ -10,6 +10,7 @@ import dev.tvremotr.protocol.NotPairedException
 import dev.tvremotr.protocol.PhoneMessage
 import dev.tvremotr.protocol.REMOTE_PORT
 import dev.tvremotr.protocol.RemoteLink
+import dev.tvremotr.protocol.TvApp
 import dev.tvremotr.protocol.TvHungUpException
 import dev.tvremotr.protocol.TvIdentityChangedException
 import dev.tvremotr.protocol.TvKey
@@ -61,6 +62,9 @@ data class RemoteState(
     val currentApp: String? = null,
     val textField: TvTextField? = null,
     val voiceSupported: Boolean = false,
+    /** Whether the TV can say which apps it has, and its answer once it was asked. */
+    val canListApps: Boolean = false,
+    val installedApps: List<TvApp>? = null,
 )
 
 sealed interface VoiceState {
@@ -163,6 +167,11 @@ class TvController(
     override fun press(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.Press))
     override fun holdStart(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldStart))
     override fun holdEnd(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldEnd))
+    /** Asks for the TV's apps, which arrive in [RemoteState.installedApps]. */
+    fun requestApps() {
+        if (_state.value.canListApps) send(PhoneMessage.requestApps())
+    }
+
     fun launch(link: String) = send(PhoneMessage.launch(link))
 
     /** Brings the TV's focused field from [old] to [new]. */
@@ -305,13 +314,16 @@ class TvController(
                         status = LinkStatus.Connected,
                         isOn = message.isOn,
                         voiceSupported = from.features and Feature.VOICE != 0,
+                        canListApps = from.features and Feature.APP_LIST != 0,
                     )
                 }
             }
             is TvMessage.Volume -> _state.update {
                 it.copy(volume = TvVolume(message.level, message.max, message.muted))
             }
+            is TvMessage.AppList -> _state.update { it.copy(installedApps = message.apps) }
             is TvMessage.AppFocus -> {
+                store.noteAppSeen(message.packageName)
                 imeCounter = message.imeCounter
                 fieldCounter = message.field?.counter ?: 0
                 _state.update {

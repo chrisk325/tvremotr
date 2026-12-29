@@ -34,6 +34,9 @@ interface TvBackend {
     /** Messages describing the current state, sent to each phone as it connects. */
     fun currentState(): List<ByteArray>
 
+    /** Everything that can be launched. May take a while. */
+    fun installedApps(): List<TvApp>
+
     fun onKey(code: Int, direction: KeyDirection)
     fun onText(text: String)
     fun onLaunch(link: String)
@@ -159,6 +162,10 @@ class TvServer(
             phone.send(TvReply.started(isOn = true))
             backend.currentState().forEach(phone::send)
             phone.startPinging()
+        }
+        // Collecting names can be slow, and must not hold up key presses.
+        if (message.has(APP_LIST_REQUEST)) {
+            thread(isDaemon = true) { phone.send(TvReply.appList(backend.installedApps())) }
         }
         message.message(10)?.let { key ->
             val direction = KeyDirection.entries.firstOrNull { it.wire == key.int(2) } ?: KeyDirection.Press

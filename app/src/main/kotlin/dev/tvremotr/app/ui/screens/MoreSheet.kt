@@ -7,14 +7,23 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -27,14 +36,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tvremotr.app.R
 import dev.tvremotr.app.data.AppShortcut
-import dev.tvremotr.protocol.TvKey
+import dev.tvremotr.app.remote.RemoteState
 import dev.tvremotr.app.ui.components.CaptionedButton
 import dev.tvremotr.app.ui.components.LocalKeySender
 import dev.tvremotr.app.ui.components.Symbol
+import dev.tvremotr.protocol.TvKey
 
 private class ExtraKey(val key: TvKey, @DrawableRes val icon: Int, val label: String, val tint: Color? = null)
 
@@ -76,21 +89,23 @@ private val ColorKeys = listOf(
 @Composable
 fun MoreSheet(
     apps: List<AppShortcut>,
-    currentApp: String?,
+    choices: AppChoices,
+    onChoose: () -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState()) {
-        MoreContent(apps, currentApp, onLaunch, onAddApp, onRemoveApp)
+        MoreContent(apps, choices, onChoose, onLaunch, onAddApp, onRemoveApp)
     }
 }
 
 @Composable
 internal fun MoreContent(
     apps: List<AppShortcut>,
-    currentApp: String?,
+    choices: AppChoices,
+    onChoose: () -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
@@ -102,7 +117,7 @@ internal fun MoreContent(
             .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Apps(apps, currentApp, onLaunch, onAddApp, onRemoveApp)
+        Apps(apps, choices, onChoose, onLaunch, onAddApp, onRemoveApp)
         KeyGrid("Colors", ColorKeys)
         KeyGrid("Watching", Watching)
         KeyGrid("Inputs", Inputs)
@@ -118,7 +133,8 @@ internal fun MoreContent(
 @Composable
 private fun Apps(
     apps: List<AppShortcut>,
-    currentApp: String?,
+    choices: AppChoices,
+    onChoose: () -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
@@ -146,44 +162,112 @@ private fun Apps(
             }
         }
     }
-    if (editing) {
-        FilledTonalButton(onClick = { adding = true }, shapes = ButtonDefaults.shapes()) {
-            Symbol(R.drawable.ic_add, Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text("Add the app open on the TV")
-        }
+    FilledTonalButton(
+        onClick = {
+            onChoose()
+            adding = true
+        },
+        shapes = ButtonDefaults.shapes(),
+    ) {
+        Symbol(R.drawable.ic_add, Modifier.size(18.dp))
+        Spacer(Modifier.size(8.dp))
+        Text("Add apps from the TV")
     }
-    if (adding) {
-        AddAppDialog(currentApp, onDismiss = { adding = false }) {
-            adding = false
-            onAddApp(it)
-        }
-    }
+    if (adding) AppPicker(apps, choices, onAddApp, onRemoveApp, onDismiss = { adding = false })
 }
 
-/** The TV reports which app is in front, so adding one only takes a name. */
+/** Apps on the TV that could become shortcuts. */
+class AppChoices(
+    val apps: List<AppShortcut>,
+    /** Whether [apps] is the TV's own list, as opposed to the apps it was seen using. */
+    val complete: Boolean,
+    val loading: Boolean,
+)
+
+internal fun appChoices(state: RemoteState, seen: List<String>): AppChoices {
+    val installed = state.installedApps
+    return AppChoices(
+        apps = installed?.map { AppShortcut(it.name, it.packageName) }
+            ?: seen.filterNot { "launcher" in it }.map { AppShortcut(suggestedName(it), it) },
+        complete = state.canListApps,
+        loading = state.canListApps && installed == null,
+    )
+}
+
 @Composable
-private fun AddAppDialog(currentApp: String?, onDismiss: () -> Unit, onAdd: (AppShortcut) -> Unit) {
-    if (currentApp == null) {
+private fun AppPicker(
+    shortcuts: List<AppShortcut>,
+    choices: AppChoices,
+    onAdd: (AppShortcut) -> Unit,
+    onRemove: (AppShortcut) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var typing by remember { mutableStateOf(false) }
+    if (typing) {
         TextDialog(
-            title = "Add app",
-            help = "This TV isn't saying which app is open. Enter the app's package name, for example com.netflix.ninja.",
+            title = "Add by package name",
+            help = "For example com.netflix.ninja. It's in the app's Play Store link, after \"id=\".",
             label = "Package name",
             initial = "",
             confirm = "Add",
             isValid = { '.' in it && ' ' !in it },
-            onDismiss = onDismiss,
-        ) { onAdd(AppShortcut(suggestedName(it), it)) }
-    } else {
-        TextDialog(
-            title = "Add app",
-            help = "Open now: $currentApp",
-            label = "Name",
-            initial = suggestedName(currentApp),
-            confirm = "Add",
-            isValid = { it.isNotBlank() },
-            onDismiss = onDismiss,
-        ) { onAdd(AppShortcut(it, currentApp)) }
+            onDismiss = { typing = false },
+        ) {
+            onAdd(AppShortcut(suggestedName(it), it))
+            onDismiss()
+        }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Apps on the TV") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!choices.complete) {
+                    Text(
+                        "This TV doesn't share its app list. Open an app on the TV and it will show up here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (choices.loading) {
+                    LoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(choices.apps, key = { it.link }) { app ->
+                            AppChoice(app, added = shortcuts.any { it.link == app.link }) { add ->
+                                if (add) onAdd(app) else onRemove(shortcuts.first { it.link == app.link })
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Done") } },
+        dismissButton = {
+            TextButton(onClick = { typing = true }, shapes = ButtonDefaults.shapes()) { Text("Type a name") }
+        },
+    )
+}
+
+@Composable
+private fun AppChoice(app: AppShortcut, added: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .toggleable(added, role = Role.Checkbox, onValueChange = onChange)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                app.link, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Checkbox(added, onCheckedChange = null)
     }
 }
 

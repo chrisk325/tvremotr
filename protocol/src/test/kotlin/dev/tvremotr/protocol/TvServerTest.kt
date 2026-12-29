@@ -33,14 +33,20 @@ class TvServerTest {
         runBlocking {
             val link = RemoteLink.open(opener, HOST, null, server.localRemotePort)
             val volume = CompletableDeferred<TvMessage.Volume>()
+            val apps = CompletableDeferred<TvMessage.AppList>()
             val session = launch(Dispatchers.IO) {
                 try {
-                    link.run { if (it is TvMessage.Volume) volume.complete(it) }
+                    link.run {
+                        if (it is TvMessage.Volume) volume.complete(it)
+                        if (it is TvMessage.AppList) apps.complete(it)
+                    }
                 } catch (_: IOException) {
                     // Hanging up at the end of the test.
                 }
             }
             assertEquals(TvMessage.Volume(3, 15, muted = false), withTimeout(10_000) { volume.await() })
+            link.send(PhoneMessage.requestApps())
+            assertEquals(tv.installedApps(), withTimeout(10_000) { apps.await() }.apps)
             link.send(PhoneMessage.key(TvKey.Home, KeyDirection.Press))
             link.send(PhoneMessage.key(TvKey.Center, KeyDirection.HoldStart))
             link.send(PhoneMessage.insertText("héllo", 0, 0))
@@ -90,6 +96,7 @@ class TvServerTest {
             phone?.let(paired::add)
         }
         override fun currentState() = listOf(TvReply.volume(3, 15, false))
+        override fun installedApps() = listOf(TvApp("a.b", "Ä"), TvApp("c.d", "Video"))
         override fun onKey(code: Int, direction: KeyDirection) {
             events += "$code $direction"
         }

@@ -3,6 +3,7 @@ package dev.tvremotr.protocol
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.Principal
@@ -47,7 +48,12 @@ class TvSocketOpener(
             raw.soTimeout = readTimeoutMs
             val socket = sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             socket.useClientMode = true
-            socket.startHandshake()
+            try {
+                socket.startHandshake()
+            } catch (e: SocketException) {
+                // The TV answered but hung up on us, which is not the same as being unreachable.
+                throw TvHungUpException(e)
+            }
             return socket
         } catch (e: Exception) {
             runCatching { raw.close() }

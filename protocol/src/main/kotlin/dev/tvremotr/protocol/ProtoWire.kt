@@ -48,22 +48,23 @@ class ProtoWriter {
     }
 }
 
-/** A parsed message. Unknown fields are kept but ignored; for repeated fields the last one wins. */
+/** A parsed message. Unknown fields are kept but ignored. Reading a repeated field as one gives the last. */
 class ProtoMessage private constructor(
     private val varints: Map<Int, Long>,
-    private val blobs: Map<Int, ByteArray>,
+    private val blobs: Map<Int, List<ByteArray>>,
 ) {
     fun has(field: Int) = field in varints || field in blobs
     fun int(field: Int): Int = varints[field]?.toInt() ?: 0
     fun bool(field: Int): Boolean = varints[field] != null && varints[field] != 0L
-    fun string(field: Int): String = blobs[field]?.toString(Charsets.UTF_8).orEmpty()
-    fun bytes(field: Int): ByteArray? = blobs[field]
-    fun message(field: Int): ProtoMessage? = blobs[field]?.let(::parse)
+    fun string(field: Int): String = bytes(field)?.toString(Charsets.UTF_8).orEmpty()
+    fun bytes(field: Int): ByteArray? = blobs[field]?.last()
+    fun message(field: Int): ProtoMessage? = bytes(field)?.let(::parse)
+    fun messages(field: Int): List<ProtoMessage> = blobs[field].orEmpty().map(::parse)
 
     companion object {
         fun parse(data: ByteArray): ProtoMessage {
             val varints = HashMap<Int, Long>()
-            val blobs = HashMap<Int, ByteArray>()
+            val blobs = HashMap<Int, MutableList<ByteArray>>()
             var pos = 0
 
             fun varint(): Long {
@@ -89,7 +90,7 @@ class ProtoMessage private constructor(
                 val field = tag ushr 3
                 when (tag and 7) {
                     WIRE_VARINT -> varints[field] = varint()
-                    WIRE_LENGTH -> blobs[field] = take(varint())
+                    WIRE_LENGTH -> blobs.getOrPut(field) { mutableListOf() } += take(varint())
                     WIRE_FIXED64 -> take(8)
                     WIRE_FIXED32 -> take(4)
                     else -> throw IOException("Unsupported wire type ${tag and 7}")

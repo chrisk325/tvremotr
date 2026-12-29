@@ -18,6 +18,10 @@ class TvStore(context: Context) {
     private val _apps = MutableStateFlow(readApps())
     val apps: StateFlow<List<AppShortcut>> = _apps.asStateFlow()
 
+    /** Packages seen in front on a TV, newest first; the best guess for TVs that can't list their apps. */
+    private val _seenApps = MutableStateFlow(prefs.getString(KEY_SEEN, null)?.split('\n').orEmpty())
+    val seenApps: StateFlow<List<String>> = _seenApps.asStateFlow()
+
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
@@ -46,6 +50,12 @@ class TvStore(context: Context) {
         val json = JSONArray()
         apps.forEach { json.put(JSONObject().put("name", it.name).put("link", it.link)) }
         prefs.edit { putString(KEY_APPS, json.toString()) }
+    }
+
+    fun noteAppSeen(packageName: String) {
+        if (packageName.isEmpty() || packageName in _seenApps.value) return
+        _seenApps.value = (listOf(packageName) + _seenApps.value).take(MAX_SEEN)
+        prefs.edit { putString(KEY_SEEN, _seenApps.value.joinToString("\n")) }
     }
 
     fun updateSettings(change: (Settings) -> Settings) {
@@ -113,6 +123,8 @@ class TvStore(context: Context) {
     private companion object {
         const val KEY_TVS = "tvs"
         const val KEY_APPS = "apps"
+        const val KEY_SEEN = "seenApps"
+        const val MAX_SEEN = 50
         const val KEY_LAST_TV = "lastTv"
     }
 }

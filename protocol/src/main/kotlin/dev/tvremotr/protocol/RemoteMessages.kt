@@ -9,13 +9,23 @@ object Feature {
     const val POWER = 1 shl 5
     const val VOLUME = 1 shl 6
     const val APP_LINK = 1 shl 9
-    const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK
+
+    /** Our own addition, only offered by the receiver app: the TV can list its installed apps. */
+    const val APP_LIST = 1 shl 20
+    const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK or APP_LIST
 }
 
 enum class KeyDirection(val wire: Int) { HoldStart(1), HoldEnd(2), Press(3) }
 
 /** The text field currently focused on the TV. */
 data class TvTextField(val counter: Int, val value: String, val label: String)
+
+/** An app installed on the TV. */
+data class TvApp(val packageName: String, val name: String)
+
+/** Field numbers of our own messages, far away from the ones Google uses. */
+internal const val APP_LIST_REQUEST = 1000
+internal const val APP_LIST_REPLY = 1001
 
 /** Messages the TV sends on the remote port. */
 sealed interface TvMessage {
@@ -29,6 +39,7 @@ sealed interface TvMessage {
     data class ImeCounters(val imeCounter: Int, val fieldCounter: Int) : TvMessage
     data class VoiceBegin(val sessionId: Int) : TvMessage
     data class VoiceEnd(val sessionId: Int) : TvMessage
+    data class AppList(val apps: List<TvApp>) : TvMessage
     data object Error : TvMessage
     data object Unknown : TvMessage
 
@@ -52,6 +63,9 @@ sealed interface TvMessage {
             msg.message(32)?.let { return VoiceEnd(it.int(1)) }
             msg.message(40)?.let { return Started(it.bool(1)) }
             msg.message(50)?.let { return Volume(it.int(7), it.int(6), it.bool(8)) }
+            msg.message(APP_LIST_REPLY)?.let { list ->
+                return AppList(list.messages(1).map { TvApp(it.string(1), it.string(2)) })
+            }
             return Unknown
         }
 
@@ -111,6 +125,8 @@ object PhoneMessage {
 
     fun voiceEnd(sessionId: Int): ByteArray = build { message(32) { int(1, sessionId) } }
 
+    fun requestApps(): ByteArray = build { message(APP_LIST_REQUEST) {} }
+
     /** Opens a deep link, or an app by package name when [link] has no scheme. */
     fun launch(link: String): ByteArray = build {
         message(90) { string(1, if (':' in link) link else "market://launch?id=$link") }
@@ -140,6 +156,15 @@ object TvReply {
             int(6, max)
             int(7, level)
             int(8, if (muted) 1 else 0)
+        }
+    }
+
+    fun appList(apps: List<TvApp>): ByteArray = build {
+        message(APP_LIST_REPLY) {
+            for (app in apps) message(1) {
+                string(1, app.packageName)
+                string(2, app.name)
+            }
         }
     }
 
