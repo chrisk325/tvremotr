@@ -1,0 +1,331 @@
+package dev.tvremotr.app.remote
+
+import dev.tvremotr.app.data.DiscoveredTv
+import dev.tvremotr.app.data.SavedTv
+import dev.tvremotr.app.data.TvStore
+import dev.tvremotr.app.data.TypingMode
+import dev.tvremotr.app.protocol.Feature
+import dev.tvremotr.app.protocol.KeyDirection
+import dev.tvremotr.app.protocol.NotPairedException
+import dev.tvremotr.app.protocol.PhoneMessage
+import dev.tvremotr.app.protocol.REMOTE_PORT
+import dev.tvremotr.app.protocol.RemoteLink
+import dev.tvremotr.app.protocol.TvIdentityChangedException
+import dev.tvremotr.app.protocol.TvKey
+import dev.tvremotr.app.protocol.TvMessage
+import dev.tvremotr.app.protocol.TvSocketOpener
+import dev.tvremotr.app.protocol.TvTextField
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class LinkStatus {
+    Disconnected,
+    Connecting,
+    Connected,
+
+    /** Couldn't reach the TV; still retrying. */
+    Unreachable,
+
+    /** The TV has forgotten this phone. */
+    NeedsPairing,
+
+    /** The TV answered with a different key than the one it was paired with. */
+    IdentityChanged,
+}
+
+data class TvVolume(val level: Int, val max: Int, val muted: Boolean)
+
+data class RemoteState(
+    val tv: SavedTv? = null,
+    val status: LinkStatus = LinkStatus.Disconnected,
+    val isOn: Boolean = true,
+    val volume: TvVolume? = null,
+    val currentApp: String? = null,
+    val textField: TvTextField? = null,
+    val voiceSupported: Boolean = false,
+)
+
+sealed interface VoiceState {
+    data object Idle : VoiceState
+    data object Starting : VoiceState
+    data class Listening(val level: Float) : VoiceState
+}
+
+enum class VoiceProblem {
+    /** The TV doesn't take audio from phones; its own search screen will have opened instead. */
+    TvUnsupported,
+    Microphone,
+}
+
+/**
+ * Keeps the connection to the active TV alive and turns button presses into messages.
+ * Everything here runs on [scope]'s (main) dispatcher.
+ */
+class TvController(
+    private val scope: CoroutineScope,
+    private val store: TvStore,
+    private val opener: TvSocketOpener,
+    private val discover: () -> Flow<List<DiscoveredTv>>,
+    private val port: Int = REMOTE_PORT,
+) : KeySender {
+    private val _state = MutableStateFlow(RemoteState())
+    val state: StateFlow<RemoteState> = _state.asStateFlow()
+
+    private val _voice = MutableStateFlow<VoiceState>(VoiceState.Idle)
+    val voice: StateFlow<VoiceState> = _voice.asStateFlow()
+
+    /** Fires when the TV wants a keyboard for the field that was just focused. */
+    private val _keyboardRequests =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val keyboardRequests: SharedFlow<Unit> = _keyboardRequests.asSharedFlow()
+
+    private var connection: Job? = null
+
+    /** The link being served. Messages from any other link are leftovers and get ignored. */
+    private var currentLink: RemoteLink? = null
+
+    /** [currentLink] once the TV is ready for commands. */
+    private var link: RemoteLink? = null
+    private var failures = 0
+    private val retryNow = Channel<Unit>(Channel.CONFLATED)
+
+    private var imeCounter = 0
+    private var fieldCounter = 0
+
+    private var voiceJob: Job? = null
+    private var recording: Job? = null
+    private var voiceReady: CompletableDeferred<Int>? = null
+
+    /** Makes [tv] the active TV and connects to it. */
+    fun select(tv: SavedTv) {
+        disconnect()
+        store.lastTvId = tv.id
+        _state.value = RemoteState(tv = tv)
+        connect()
+    }
+
+    /** Connects to the active TV unless that's already happening. */
+    fun connect() {
+        val tv = _state.value.tv ?: return
+        if (connection?.isActive == true) {
+            retryNow.trySend(Unit)
+            return
+        }
+        failures = 0
+        connection = scope.launch { stayConnected(tv.id) }
+    }
+
+    fun disconnect() {
+        connection?.cancel()
+        connection = null
+        currentLink = null
+        link = null
+        stopVoice()
+        _state.update { it.copy(status = LinkStatus.Disconnected, textField = null) }
+    }
+
+    /** Drops the active TV, e.g. after it was removed. */
+    fun clear() {
+        disconnect()
+        _state.value = RemoteState()
+    }
+
+    /** Picks up changes to the active TV's saved details, such as its name. */
+    fun refreshTv() = _state.update { state ->
+        state.copy(tv = store.tvs.value.firstOrNull { it.id == state.tv?.id } ?: state.tv)
+    }
+
+    override fun press(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.Press))
+    override fun holdStart(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldStart))
+    override fun holdEnd(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldEnd))
+    fun launch(link: String) = send(PhoneMessage.launch(link))
+
+    /** Brings the TV's focused field from [old] to [new]. */
+    fun type(old: String, new: String) {
+        val edit = textEdit(old, new)
+        repeat(edit.deletions) { press(TvKey.Delete) }
+        if (edit.insertion.isEmpty()) return
+        val imeSupported = (link?.features ?: 0) and Feature.IME != 0
+        if (imeSupported && store.settings.value.typingMode == TypingMode.Text) {
+            send(PhoneMessage.insertText(edit.insertion, imeCounter, fieldCounter))
+        } else {
+            edit.insertion.forEach { char -> TvKey.forChar(char)?.let(::press) }
+        }
+    }
+
+    /**
+     * Streams the microphone to the TV's assistant until [finishVoice]. The caller must hold the
+     * microphone permission.
+     */
+    fun startVoice(onProblem: (VoiceProblem) -> Unit) {
+        val link = link ?: return connect()
+        if (voiceJob?.isActive == true) return
+        voiceJob = scope.launch {
+            _voice.value = VoiceState.Starting
+            try {
+                val ready = CompletableDeferred<Int>().also { voiceReady = it }
+                press(TvKey.Search)
+                val session = withTimeoutOrNull(VOICE_START_TIMEOUT_MS) { ready.await() }
+                if (session == null) {
+                    onProblem(VoiceProblem.TvUnsupported)
+                    return@launch
+                }
+                link.send(PhoneMessage.voiceBegin(session))
+                try {
+                    coroutineScope {
+                        val recorder = launch {
+                            VoiceRecorder.record(
+                                onChunk = { link.send(PhoneMessage.voicePayload(session, it)) },
+                                onLevel = { _voice.value = VoiceState.Listening(it) },
+                            )
+                        }
+                        recording = recorder
+                        withTimeoutOrNull(VOICE_MAX_MS) { recorder.join() }
+                        recorder.cancel()
+                    }
+                } finally {
+                    link.send(PhoneMessage.voiceEnd(session))
+                }
+            } catch (e: IOException) {
+                onProblem(VoiceProblem.Microphone)
+            } finally {
+                voiceReady = null
+                recording = null
+                _voice.value = VoiceState.Idle
+            }
+        }
+    }
+
+    /** Ends the recording and lets the TV process what was said. */
+    fun finishVoice() {
+        recording?.cancel() ?: stopVoice()
+    }
+
+    private fun stopVoice() {
+        voiceJob?.cancel()
+    }
+
+    private fun send(message: ByteArray) {
+        val link = link
+        if (link != null) link.send(message) else connect()
+    }
+
+    private suspend fun stayConnected(tvId: String) {
+        while (true) {
+            val tv = store.tvs.value.firstOrNull { it.id == tvId } ?: return
+            _state.update { it.copy(tv = tv, status = statusWhileConnecting()) }
+            try {
+                val opened = RemoteLink.open(opener, tv.host, tv.fingerprint, port)
+                currentLink = opened
+                imeCounter = 0
+                fieldCounter = 0
+                try {
+                    opened.run { message -> scope.launch { if (currentLink === opened) onMessage(opened, tvId, message) } }
+                } finally {
+                    opened.close()
+                    if (currentLink === opened) {
+                        currentLink = null
+                        link = null
+                        stopVoice()
+                    }
+                }
+            } catch (e: IOException) {
+                // Cancelling closes the socket, which fails the read. That isn't news about the TV.
+                currentCoroutineContext().ensureActive()
+                when (e) {
+                    is NotPairedException -> return stop(LinkStatus.NeedsPairing)
+                    is TvIdentityChangedException -> return stop(LinkStatus.IdentityChanged)
+                }
+                failures++
+                _state.update { it.copy(status = statusWhileConnecting(), textField = null) }
+                waitBeforeRetry(tv)
+            }
+        }
+    }
+
+    /** Gives up until the user does something about it. */
+    private fun stop(reason: LinkStatus) = _state.update { it.copy(status = reason, textField = null) }
+
+    /** Stays on "unreachable" while retrying, instead of flickering between the two. */
+    private fun statusWhileConnecting() = if (failures < 2) LinkStatus.Connecting else LinkStatus.Unreachable
+
+    /** Waits with increasing delays, cutting it short if the TV shows up at another address. */
+    private suspend fun waitBeforeRetry(tv: SavedTv) {
+        val delayMs = (RETRY_BASE_MS shl minOf(failures - 1, 5)).coerceAtMost(RETRY_MAX_MS)
+        coroutineScope {
+            val search = launch {
+                discover().collect { found ->
+                    val moved = found.firstOrNull { it.id == tv.id && it.host != tv.host } ?: return@collect
+                    store.updateTv(tv.id) { it.copy(host = moved.host) }
+                    retryNow.trySend(Unit)
+                }
+            }
+            withTimeoutOrNull(delayMs) { retryNow.receive() }
+            search.cancel()
+        }
+    }
+
+    private fun onMessage(from: RemoteLink, tvId: String, message: TvMessage) {
+        when (message) {
+            is TvMessage.Started -> {
+                link = from
+                failures = 0
+                store.updateTv(tvId) { it.copy(fingerprint = from.tvFingerprint) }
+                _state.update {
+                    it.copy(
+                        tv = store.tvs.value.firstOrNull { tv -> tv.id == tvId } ?: it.tv,
+                        status = LinkStatus.Connected,
+                        isOn = message.isOn,
+                        voiceSupported = from.features and Feature.VOICE != 0,
+                    )
+                }
+            }
+            is TvMessage.Volume -> _state.update {
+                it.copy(volume = TvVolume(message.level, message.max, message.muted))
+            }
+            is TvMessage.AppFocus -> {
+                imeCounter = message.imeCounter
+                fieldCounter = message.field?.counter ?: 0
+                _state.update {
+                    it.copy(currentApp = message.packageName.ifEmpty { it.currentApp }, textField = message.field)
+                }
+            }
+            is TvMessage.ShowKeyboard -> {
+                message.field?.let { fieldCounter = it.counter }
+                _state.update { it.copy(textField = message.field ?: it.textField) }
+                _keyboardRequests.tryEmit(Unit)
+            }
+            is TvMessage.ImeCounters -> {
+                if (imeCounter == 0) imeCounter = message.imeCounter
+                if (fieldCounter == 0) fieldCounter = message.fieldCounter
+            }
+            is TvMessage.VoiceBegin -> voiceReady?.complete(message.sessionId)
+            is TvMessage.VoiceEnd -> finishVoice()
+            else -> Unit
+        }
+    }
+
+    private companion object {
+        const val RETRY_BASE_MS = 500L
+        const val RETRY_MAX_MS = 8_000L
+        const val VOICE_START_TIMEOUT_MS = 2_000L
+        const val VOICE_MAX_MS = 15_000L
+    }
+}

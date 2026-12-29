@@ -1,0 +1,120 @@
+package dev.tvremotr.app.protocol
+
+/** Capability bits exchanged in the configure message. */
+object Feature {
+    const val PING = 1 shl 0
+    const val KEY = 1 shl 1
+    const val IME = 1 shl 2
+    const val VOICE = 1 shl 3
+    const val POWER = 1 shl 5
+    const val VOLUME = 1 shl 6
+    const val APP_LINK = 1 shl 9
+    const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK
+}
+
+enum class KeyDirection(val wire: Int) { HoldStart(1), HoldEnd(2), Press(3) }
+
+/** The text field currently focused on the TV. */
+data class TvTextField(val counter: Int, val value: String, val label: String)
+
+/** Messages the TV sends on the remote port. */
+sealed interface TvMessage {
+    data class Configure(val features: Int, val model: String, val vendor: String) : TvMessage
+    data object SetActive : TvMessage
+    data class Ping(val value: Int) : TvMessage
+    data class Started(val isOn: Boolean) : TvMessage
+    data class Volume(val level: Int, val max: Int, val muted: Boolean) : TvMessage
+    data class AppFocus(val packageName: String, val imeCounter: Int, val field: TvTextField?) : TvMessage
+    data class ShowKeyboard(val field: TvTextField?) : TvMessage
+    data class ImeCounters(val imeCounter: Int, val fieldCounter: Int) : TvMessage
+    data class VoiceBegin(val sessionId: Int) : TvMessage
+    data class VoiceEnd(val sessionId: Int) : TvMessage
+    data object Error : TvMessage
+    data object Unknown : TvMessage
+
+    companion object {
+        fun parse(data: ByteArray): TvMessage {
+            val msg = ProtoMessage.parse(data)
+            msg.message(1)?.let { cfg ->
+                val info = cfg.message(2)
+                return Configure(cfg.int(1), info?.string(1).orEmpty(), info?.string(2).orEmpty())
+            }
+            if (msg.has(2)) return SetActive
+            if (msg.has(3)) return Error
+            msg.message(8)?.let { return Ping(it.int(1)) }
+            msg.message(20)?.let { inject ->
+                val app = inject.message(1)
+                return AppFocus(app?.string(12).orEmpty(), app?.int(1) ?: 0, inject.message(2)?.toField())
+            }
+            msg.message(21)?.let { return ImeCounters(it.int(1), it.int(2)) }
+            msg.message(22)?.let { return ShowKeyboard(it.message(2)?.toField()) }
+            msg.message(30)?.let { return VoiceBegin(it.int(1)) }
+            msg.message(32)?.let { return VoiceEnd(it.int(1)) }
+            msg.message(40)?.let { return Started(it.bool(1)) }
+            msg.message(50)?.let { return Volume(it.int(7), it.int(6), it.bool(8)) }
+            return Unknown
+        }
+
+        private fun ProtoMessage.toField() = TvTextField(int(1), string(2), string(6))
+    }
+}
+
+/** Messages the phone sends on the remote port. */
+object PhoneMessage {
+    fun configure(features: Int): ByteArray = build {
+        message(1) {
+            int(1, features)
+            message(2) {
+                int(3, 1)
+                string(4, "1")
+                string(5, "atvremote")
+                string(6, "1.0.0")
+            }
+        }
+    }
+
+    fun setActive(features: Int): ByteArray = build { message(2) { int(1, features) } }
+
+    fun pong(value: Int): ByteArray = build { message(9) { int(1, value) } }
+
+    fun key(key: TvKey, direction: KeyDirection): ByteArray = build {
+        message(10) {
+            int(1, key.code)
+            int(2, direction.wire)
+        }
+    }
+
+    /** Inserts [text] at the cursor of the focused field and leaves the cursor after it. */
+    fun insertText(text: String, imeCounter: Int, fieldCounter: Int): ByteArray = build {
+        message(21) {
+            int(1, imeCounter)
+            int(2, fieldCounter)
+            message(3) {
+                int(1, 1)
+                message(2) {
+                    int(1, text.length)
+                    int(2, text.length)
+                    string(3, text)
+                }
+            }
+        }
+    }
+
+    fun voiceBegin(sessionId: Int): ByteArray = build { message(30) { int(1, sessionId) } }
+
+    fun voicePayload(sessionId: Int, samples: ByteArray): ByteArray = build {
+        message(31) {
+            int(1, sessionId)
+            bytes(2, samples)
+        }
+    }
+
+    fun voiceEnd(sessionId: Int): ByteArray = build { message(32) { int(1, sessionId) } }
+
+    /** Opens a deep link, or an app by package name when [link] has no scheme. */
+    fun launch(link: String): ByteArray = build {
+        message(90) { string(1, if (':' in link) link else "market://launch?id=$link") }
+    }
+
+    private fun build(block: ProtoWriter.() -> Unit) = ProtoWriter().apply(block).toByteArray()
+}

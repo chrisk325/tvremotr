@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pairings are tied to this phone's key, which never leaves the device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="tvremotr.xml" />
+</full-backup-content>
