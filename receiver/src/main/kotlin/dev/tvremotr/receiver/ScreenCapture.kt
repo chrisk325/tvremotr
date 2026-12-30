@@ -43,9 +43,9 @@ class ScreenCapture(private val app: ReceiverApp) {
         get() = Quad.parse(prefs.getString(KEY_SHAPE, null))
         set(value) = prefs.edit().putString(KEY_SHAPE, value?.toString()).apply()
 
-    /** Turned off when this device's encoder turns out not to manage 60 frames per second. */
-    var canRecord60: Boolean
-        get() = prefs.getBoolean(KEY_60, true)
+    /** Set when this device's encoder won't even start at 60 frames per second. */
+    var refuses60: Boolean
+        get() = prefs.getBoolean(KEY_60, false)
         set(value) = prefs.edit().putBoolean(KEY_60, value).apply()
 
     private val prefs get() = app.getSharedPreferences("capture", Context.MODE_PRIVATE)
@@ -230,7 +230,7 @@ class ScreenCapture(private val app: ReceiverApp) {
     }
 
     private companion object {
-        const val KEY_60 = "canRecord60"
+        const val KEY_60 = "refuses60"
         const val KEY_SHAPE = "pictureShape"
         const val ANSWER_TIMEOUT_MS = 60_000L
     }

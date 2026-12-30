@@ -12,8 +12,6 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -25,6 +23,7 @@ import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.WindowManager
 import java.io.IOException
+import kotlin.math.roundToInt
 
 /** Captures the screen once Android allowed it, which requires a foreground service. */
 class CaptureService : Service() {
@@ -109,16 +108,13 @@ class CaptureService : Service() {
      */
     private fun record(projection: MediaProjection) {
         val screen = screenSize()
-        // 720p, because full HD is too much for the chips in most boxes and projectors.
-        val hd = fit(screen, 1280)
-        val options = listOf(hd to 60, hd to 30, fit(screen, 960) to 30)
-            .filter { (size, fps) -> fps == 30 || receiver.capture.canRecord60 && encoderSupports(size, fps) }
-        val (recorder, option) = options.firstNotNullOfOrNull { option ->
-            prepareRecorder(option.first, option.second)?.let { it to option }
-        } ?: throw IOException("No working encoder")
-        val (size, fps) = option
+        // Always 720p at 60, unless the encoder flatly refuses and there would be no video at all.
+        val size = fit(screen, 1280)
+        val rates = if (receiver.capture.refuses60) listOf(30) else listOf(60, 30)
+        val (recorder, fps) = rates.firstNotNullOfOrNull { rate -> prepareRecorder(size, rate)?.let { it to rate } }
+            ?: throw IOException("No working encoder")
         this.recorder = recorder
-        val warper = ScreenWarper(size.width, size.height, fps, recorder.surface).also { this.warper = it }
+        val warper = ScreenWarper(size.width, size.height, fps, screenRate(), recorder.surface).also { this.warper = it }
         warper.open(
             onReady = { input ->
                 handler.post {
@@ -142,8 +138,8 @@ class CaptureService : Service() {
                 try {
                     recorder.start()
                 } catch (e: RuntimeException) {
-                    // Some encoders promise 60 and only fail here. Don't fall for it twice.
-                    if (fps == 60) receiver.capture.canRecord60 = false
+                    // Some encoders accept 60 and only fail here. Don't fall for it twice.
+                    if (fps == 60) receiver.capture.refuses60 = true
                     throw e
                 }
                 recording = true
@@ -177,18 +173,6 @@ class CaptureService : Service() {
         display = null
         warper?.close()
         warper = null
-    }
-
-    private fun encoderSupports(size: Size, fps: Int): Boolean = try {
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
-            codec.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in codec.supportedTypes &&
-                // Software encoders claim a lot but would choke a TV's processor.
-                !codec.name.startsWith("OMX.google.") && !codec.name.startsWith("c2.android.") &&
-                codec.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-                    ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
-        }
-    } catch (_: RuntimeException) {
-        false
     }
 
     private fun prepareRecorder(size: Size, fps: Int): MediaRecorder? {
@@ -264,10 +248,13 @@ class CaptureService : Service() {
         return Size(metrics.widthPixels, metrics.heightPixels)
     }
 
-    /** Scales [screen] down to at most [longest], in the even numbers encoders want. */
+    @Suppress("DEPRECATION") // The replacement needs API 30.
+    private fun screenRate(): Float = (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
+
+    /** Scales [screen] to be [longest] on its long side, in the even numbers encoders want. */
     private fun fit(screen: Size, longest: Int): Size {
-        val scale = minOf(1f, longest.toFloat() / maxOf(screen.width, screen.height))
-        return Size((screen.width * scale).toInt() / 2 * 2, (screen.height * scale).toInt() / 2 * 2)
+        val scale = longest.toFloat() / maxOf(screen.width, screen.height)
+        return Size((screen.width * scale).roundToInt() / 2 * 2, (screen.height * scale).roundToInt() / 2 * 2)
     }
 
     private fun showNotification() {

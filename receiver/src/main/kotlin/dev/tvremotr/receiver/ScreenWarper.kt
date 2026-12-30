@@ -11,6 +11,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.Choreographer
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,10 +20,16 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Sits between the screen and the video encoder: straightens each frame on the graphics chip and
- * passes frames on at a steady pace the encoder can keep up with. All graphics work happens on a
- * thread of its own; callbacks arrive on that thread.
+ * passes frames on at a constant [fps], repeating the last one while nothing moves. All graphics
+ * work happens on a thread of its own; callbacks arrive on that thread.
  */
-class ScreenWarper(private val width: Int, private val height: Int, fps: Int, private val output: Surface) {
+class ScreenWarper(
+    private val width: Int,
+    private val height: Int,
+    fps: Int,
+    screenRate: Float,
+    private val output: Surface,
+) {
     private val thread = HandlerThread("screen-warper").apply { start() }
     private val handler = Handler(thread.looper)
 
@@ -41,13 +48,17 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
 
     private var quad = Quad.WHOLE
     private var running = false
-    private val pacer = FramePacer(fps)
+    private val grid = FrameGrid(fps)
+
+    /** Following the screen's own rhythm avoids doubled frames, if it's fast enough. */
+    private val followScreen = screenRate > fps - 2
 
     /** When the first frame of the video was drawn, in System.nanoTime, or 0 before that. */
     @Volatile
     var firstFrame = 0L
         private set
-    private val draw = Runnable { drawFrame() }
+    private val onTimer = Runnable { drawFrame(System.nanoTime()) }
+    private val onScreenRefresh = Choreographer.FrameCallback { drawFrame(it) }
 
     /** Prepares everything and hands over the surface the screen should be mirrored to. */
     fun open(onReady: (Surface) -> Unit, onError: () -> Unit) = handler.post {
@@ -65,7 +76,6 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
             )) GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, name, value)
             val texture = SurfaceTexture(ids[0]).also { this.texture = it }
             texture.setDefaultBufferSize(width, height)
-            texture.setOnFrameAvailableListener({ onFrame() }, handler)
             onReady(Surface(texture).also { input = it })
         } catch (_: RuntimeException) {
             onError()
@@ -98,7 +108,7 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
     fun start(quad: Quad) = handler.post {
         this.quad = quad
         running = true
-        drawFrame()
+        drawFrame(System.nanoTime())
     }
 
     /** Stops for good. Returns once nothing touches the encoder's surface any more. */
@@ -116,28 +126,22 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
         done.await(2, TimeUnit.SECONDS)
     }
 
-    private fun onFrame() {
-        if (!running) return
-        val wait = pacer.waitTime(System.nanoTime())
-        handler.removeCallbacks(draw)
-        // A skipped frame must still be fetched later, or the screen stops sending new ones.
-        if (wait <= 0) drawFrame() else handler.postDelayed(draw, wait / 1_000_000)
-    }
-
-    private fun drawFrame() {
+    private fun drawFrame(now: Long) {
         if (!running) return
         val texture = texture ?: return
-        val start = System.nanoTime()
+        val stamp = grid.stamp(now)
+        // Plan the next frame first, so that a slow one doesn't push back everything after it.
+        if (followScreen) {
+            Choreographer.getInstance().postFrameCallback(onScreenRefresh)
+        } else {
+            handler.postDelayed(onTimer, grid.untilNext(System.nanoTime()) / 1_000_000)
+        }
+        if (stamp == null) return
         texture.updateTexImage()
         render(quad)
-        EGLExt.eglPresentationTimeANDROID(display, window, start)
-        // Blocks while the encoder is still busy with earlier frames.
+        EGLExt.eglPresentationTimeANDROID(display, window, stamp)
         EGL14.eglSwapBuffers(display, window)
-        if (firstFrame == 0L) firstFrame = start
-        pacer.onFrame(start, System.nanoTime())
-        // Repeats the picture now and then while nothing on the screen moves.
-        handler.removeCallbacks(draw)
-        handler.postDelayed(draw, IDLE_REPEAT_MS)
+        if (firstFrame == 0L) firstFrame = stamp
     }
 
     private fun render(quad: Quad) {
@@ -217,7 +221,6 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
 
     private companion object {
         const val EGL_RECORDABLE_ANDROID = 0x3142
-        const val IDLE_REPEAT_MS = 250L
         const val MAX_MEASUREMENTS = 20
 
         const val VERTEX_SHADER = """
