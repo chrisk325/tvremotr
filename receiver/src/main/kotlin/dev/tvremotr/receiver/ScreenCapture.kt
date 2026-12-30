@@ -32,6 +32,11 @@ class ScreenCapture(private val app: ReceiverApp) {
 
     /** Where a recording is written while it runs; what a crash leaves behind is useless. */
     val unfinishedRecording = File(app.filesDir, "recording.tmp").apply { delete() }
+    val unfinishedSound = File(app.filesDir, "sound.tmp").apply { delete() }
+    private val merged = File(app.filesDir, "merged.tmp").apply { delete() }
+
+    /** While sound and video are put together, which takes a few seconds, nothing new can start. */
+    private var merging = false
 
     /** How the picture was bent during the last recording, or null if it never was measured. */
     var pictureShape: Quad?
@@ -62,7 +67,7 @@ class ScreenCapture(private val app: ReceiverApp) {
             CaptureAction.Screenshot -> screenshot(phone)
             CaptureAction.StartRecording ->
                 // A phone that missed the news gets the current state instead of a second recording.
-                if (state == CaptureState.Idle) ask(CaptureService.MODE_RECORD) else phone.send(status())
+                if (state == CaptureState.Idle && !merging) ask(CaptureService.MODE_RECORD) else phone.send(status())
             CaptureAction.StopRecording ->
                 CaptureService.instance?.finishRecording() ?: phone.send(status())
             CaptureAction.FetchRecording -> sendRecording(phone)
@@ -90,9 +95,28 @@ class ScreenCapture(private val app: ReceiverApp) {
         change(CaptureState.Recording)
     }
 
-    fun onRecordingFinished() {
+    /** [sound] was recorded alongside, if it could be; [videoStart] lines the two up. */
+    fun onRecordingFinished(sound: SoundRecorder?, videoStart: Long) {
+        if (sound == null) {
+            keep(unfinishedRecording)
+            return
+        }
+        merging = true
+        change(CaptureState.Idle)
+        thread {
+            val complete = sound.mergeInto(merged, unfinishedRecording, videoStart)
+            app.main.post {
+                merging = false
+                keep(if (complete) merged else unfinishedRecording)
+                unfinishedRecording.delete()
+                merged.delete()
+            }
+        }
+    }
+
+    private fun keep(file: File) {
         recording.delete()
-        if (unfinishedRecording.renameTo(recording)) change(CaptureState.Ready) else onFailed()
+        if (file.renameTo(recording)) change(CaptureState.Ready) else onFailed()
     }
 
     fun onScreenshot(bitmap: Bitmap) {
@@ -106,7 +130,7 @@ class ScreenCapture(private val app: ReceiverApp) {
         val service = RemoteAccessibilityService.instance
         if (Build.VERSION.SDK_INT >= 30 && service != null) {
             screenshotSilently(service, phone)
-        } else if (state == CaptureState.Idle) {
+        } else if (state == CaptureState.Idle && !merging) {
             screenshotFor = phone
             ask(CaptureService.MODE_SCREENSHOT)
         } else {
@@ -126,7 +150,7 @@ class ScreenCapture(private val app: ReceiverApp) {
                         // The copy leaves graphics memory, which is released right after.
                         Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                     }
-                    if (bitmap != null) send(bitmap, phone) else onFailure(0)
+                    if (bitmap != null) send(bitmap, phone) else onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)
                 }
 
                 override fun onFailure(errorCode: Int) = phone.send(TvReply.capture(CaptureState.Failed))

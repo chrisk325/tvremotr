@@ -1,8 +1,12 @@
 package dev.tvremotr.receiver
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -112,6 +116,17 @@ class SetupActivity : Activity() {
             "Enable" to { open(Settings.ACTION_INPUT_METHOD_SETTINGS) },
             "Select" to { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() },
         )
+        if (Build.VERSION.SDK_INT >= 29) {
+            step(
+                done = canRecordSound(this),
+                title = "3. Record sound (optional)",
+                detail = "Adds sound to screen recordings. Android calls this permission “record audio”, but only " +
+                    "the sound of apps is recorded, not the microphone.",
+                "Allow" to { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) },
+            )
+        } else {
+            add(label(this, "Screen recordings have no sound here, because that needs Android 10 or newer.", 16f, MUTED), top = 16)
+        }
         if (state.phones > 0) {
             val phones = if (state.phones == 1) "1 phone is paired" else "${state.phones} phones are paired"
             step(done = true, title = phones, detail = null, "Forget all" to { receiver.forgetPhones() })
@@ -164,6 +179,9 @@ class SetupActivity : Activity() {
     }.getOrNull()
 
     companion object {
+        fun canRecordSound(context: Context) = Build.VERSION.SDK_INT >= 29 &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
         var isVisible = false
             private set
     }

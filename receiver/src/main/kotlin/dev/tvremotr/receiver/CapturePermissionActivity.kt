@@ -1,5 +1,6 @@
 package dev.tvremotr.receiver
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -19,6 +20,19 @@ class CapturePermissionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return // The question is still open.
+        val wantsSound = intent.getIntExtra(CaptureService.EXTRA_MODE, 0) == CaptureService.MODE_RECORD
+        if (wantsSound && Build.VERSION.SDK_INT >= 29 && !SetupActivity.canRecordSound(this)) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
+        } else {
+            askForScreen()
+        }
+    }
+
+    /** Whatever the answer, recording goes on; without the permission there's just no sound. */
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) =
+        askForScreen()
+
+    private fun askForScreen() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         try {
             @Suppress("DEPRECATION") // The replacement needs a library this app does without.

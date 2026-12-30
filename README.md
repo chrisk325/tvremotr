@@ -24,7 +24,7 @@ need nothing installed.** Boxes without Google's remote service get a small comp
   service doesn't share it, so other TVs offer the apps they were seen using.
 - The phone's **volume buttons** control the TV while the remote is open.
 - **Screenshots and recordings of the TV**, saved to the phone's gallery. Needs the receiver app. Recordings
-  are 720p at up to 60 fps, and straightened if a projector's keystone correction bends them. They have no sound, and protected video such as Netflix comes out black.
+  are 720p at up to 60 fps, and straightened if a projector's keystone correction bends them. Sound needs Android 10 or newer on the TV and an app that allows it, and protected video such as Netflix comes out black.
 - A **quick settings tile** that opens the remote.
 - Several TVs, automatic reconnect, and a TV that changes address is found again.
 - Material 3 Expressive design: wallpaper colors, light and dark, shape-morphing buttons, and layouts

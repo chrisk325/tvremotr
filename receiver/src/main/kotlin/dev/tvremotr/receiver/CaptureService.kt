@@ -34,6 +34,7 @@ class CaptureService : Service() {
     private var recorder: MediaRecorder? = null
     private var warper: ScreenWarper? = null
     private var recording = false
+    private var sound: SoundRecorder? = null
     private var reader: ImageReader? = null
 
     private val projectionEnded = object : MediaProjection.Callback() {
@@ -82,6 +83,9 @@ class CaptureService : Service() {
         recording = false
         this.recorder = null
         // Nothing may draw into the encoder's surface once it stops.
+        val videoStart = warper?.firstFrame ?: 0L
+        val sound = sound.also { this.sound = null }
+        sound?.stop()
         closeWarper()
         val complete = try {
             recorder.stop()
@@ -91,7 +95,12 @@ class CaptureService : Service() {
         }
         recorder.release()
         release()
-        if (complete) receiver.capture.onRecordingFinished() else receiver.capture.onFailed()
+        if (complete) {
+            receiver.capture.onRecordingFinished(sound, videoStart)
+        } else {
+            sound?.discard()
+            receiver.capture.onFailed()
+        }
     }
 
     /**
@@ -138,6 +147,7 @@ class CaptureService : Service() {
                     throw e
                 }
                 recording = true
+                sound = startSound()
                 warper.start(if (quad.isWholeFrame) Quad.WHOLE else quad.inset(0.004f))
                 receiver.capture.onRecordingStarted()
             }
@@ -153,6 +163,13 @@ class CaptureService : Service() {
             release()
             receiver.capture.onFailed()
         }
+    }
+
+    /** Null when the sound can't be recorded, which is no reason to give up on the video. */
+    private fun startSound(): SoundRecorder? {
+        if (!SetupActivity.canRecordSound(this)) return null
+        val projection = projection ?: return null
+        return SoundRecorder(receiver.capture.unfinishedSound).takeIf { it.start(projection) }
     }
 
     private fun closeWarper() {
@@ -185,8 +202,8 @@ class CaptureService : Service() {
             recorder.setVideoSize(size.width, size.height)
             recorder.setVideoFrameRate(fps)
             recorder.setVideoEncodingBitRate(if (fps == 60) 10_000_000 else 6_000_000)
-            // Leave the TV some storage. The size is sent as a 32-bit number, hence the upper limit.
-            recorder.setMaxFileSize((filesDir.usableSpace / 2).coerceIn(1_000_000, 1_900_000_000))
+            // Leave the TV some storage; adding the sound takes a second copy. The size is sent as a 32-bit number, hence the upper limit.
+            recorder.setMaxFileSize((filesDir.usableSpace / 3).coerceIn(1_000_000, 1_900_000_000))
             recorder.setOutputFile(output.path)
             recorder.setOnInfoListener { _, what, _ ->
                 if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) finishRecording()
@@ -266,6 +283,15 @@ class CaptureService : Service() {
             .setContentTitle("Capturing the screen for your phone")
             .setOngoing(true)
             .build()
+        if (Build.VERSION.SDK_INT >= 30 && SetupActivity.canRecordSound(this)) {
+            val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            try {
+                startForeground(NOTIFICATION, notification, types)
+                return
+            } catch (_: SecurityException) {
+                // Not allowed right now; the video still works without it.
+            }
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
@@ -278,6 +304,8 @@ class CaptureService : Service() {
         closeWarper()
         recorder?.release()
         recorder = null
+        sound?.discard()
+        sound = null
         recording = false
         reader?.close()
         reader = null

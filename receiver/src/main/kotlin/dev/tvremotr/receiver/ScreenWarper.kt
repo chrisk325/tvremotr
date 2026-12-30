@@ -42,6 +42,11 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
     private var quad = Quad.WHOLE
     private var running = false
     private val pacer = FramePacer(fps)
+
+    /** When the first frame of the video was drawn, in System.nanoTime, or 0 before that. */
+    @Volatile
+    var firstFrame = 0L
+        private set
     private val draw = Runnable { drawFrame() }
 
     /** Prepares everything and hands over the surface the screen should be mirrored to. */
@@ -128,6 +133,7 @@ class ScreenWarper(private val width: Int, private val height: Int, fps: Int, pr
         EGLExt.eglPresentationTimeANDROID(display, window, start)
         // Blocks while the encoder is still busy with earlier frames.
         EGL14.eglSwapBuffers(display, window)
+        if (firstFrame == 0L) firstFrame = start
         pacer.onFrame(start, System.nanoTime())
         // Repeats the picture now and then while nothing on the screen moves.
         handler.removeCallbacks(draw)
