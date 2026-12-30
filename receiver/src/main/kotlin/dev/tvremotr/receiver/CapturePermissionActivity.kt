@@ -3,12 +3,18 @@ package dev.tvremotr.receiver
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 
-/** An invisible screen that brings up Android's "allow screen capture?" question. */
+/**
+ * An invisible screen that brings up Android's "allow screen capture?" question. Before a recording
+ * it then turns white for a moment, which shows [ScreenWarper] how a projector bends the picture.
+ */
 class CapturePermissionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,14 +44,46 @@ class CapturePermissionActivity : Activity() {
                 .putExtra(CaptureService.EXTRA_MODE, intent.getIntExtra(CaptureService.EXTRA_MODE, 0))
                 .putExtra(CaptureService.EXTRA_RESULT, resultCode)
                 .putExtra(CaptureService.EXTRA_DATA, data)
+            val recording = intent.getIntExtra(CaptureService.EXTRA_MODE, 0) == CaptureService.MODE_RECORD
+            if (recording) showWhiteScreen() else finish()
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
         } else {
             receiver.capture.onDenied()
+            finish()
         }
-        finish()
     }
 
-    private companion object {
-        const val REQUEST = 1
+    override fun onDestroy() {
+        if (whiteScreen === this) whiteScreen = null
+        super.onDestroy()
+    }
+
+    private fun showWhiteScreen() {
+        whiteScreen = this
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        )
+        setContentView(
+            View(this).apply {
+                setBackgroundColor(Color.WHITE)
+                @Suppress("DEPRECATION") // The replacement needs API 30.
+                systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                // Never leave someone staring at a white wall if the recording fails to start.
+                postDelayed({ finish() }, 5_000)
+            },
+        )
+    }
+
+    companion object {
+        private const val REQUEST = 1
+        private var whiteScreen: CapturePermissionActivity? = null
+
+        fun closeWhiteScreen() {
+            whiteScreen?.finish()
+            whiteScreen = null
+        }
     }
 }

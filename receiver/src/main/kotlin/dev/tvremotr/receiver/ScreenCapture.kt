@@ -2,8 +2,13 @@ package dev.tvremotr.receiver
 
 import android.accessibilityservice.AccessibilityService
 import android.annotation.TargetApi
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.Build
 import android.os.SystemClock
 import android.view.Display
@@ -27,6 +32,18 @@ class ScreenCapture(private val app: ReceiverApp) {
 
     /** Where a recording is written while it runs; what a crash leaves behind is useless. */
     val unfinishedRecording = File(app.filesDir, "recording.tmp").apply { delete() }
+
+    /** How the picture was bent during the last recording, or null if it never was measured. */
+    var pictureShape: Quad?
+        get() = Quad.parse(prefs.getString(KEY_SHAPE, null))
+        set(value) = prefs.edit().putString(KEY_SHAPE, value?.toString()).apply()
+
+    /** Turned off when this device's encoder turns out not to manage 60 frames per second. */
+    var canRecord60: Boolean
+        get() = prefs.getBoolean(KEY_60, true)
+        set(value) = prefs.edit().putBoolean(KEY_60, value).apply()
+
+    private val prefs get() = app.getSharedPreferences("capture", Context.MODE_PRIVATE)
 
     private var state = if (recording.exists()) CaptureState.Ready else CaptureState.Idle
     private var recordingSince = 0L
@@ -118,14 +135,40 @@ class ScreenCapture(private val app: ReceiverApp) {
     }
 
     private fun send(bitmap: Bitmap, phone: PhoneChannel) {
+        val shape = pictureShape
         thread {
-            val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            val straight = if (shape != null) straighten(bitmap, shape) else bitmap
+            val png = ByteArrayOutputStream().also { straight.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
             try {
                 phone.sendMedia(MediaKind.Image, png.size, png.inputStream())
             } catch (_: IOException) {
                 // The phone is gone; it can ask again.
             }
         }
+    }
+
+    /**
+     * Straightens a screenshot if it's bent like the last recording was, which shows in everything
+     * outside that shape being pure black.
+     */
+    private fun straighten(bitmap: Bitmap, shape: Quad): Bitmap {
+        if (shape.isWholeFrame) return bitmap
+        val width = bitmap.width
+        val height = bitmap.height
+        for (row in 0 until 90) for (column in 0 until 160) {
+            val x = (column + 0.5f) / 160
+            val y = (row + 0.5f) / 90
+            if (!shape.isOutside(x, y, 0.01f)) continue
+            val pixel = bitmap.getPixel((x * width).toInt(), (y * height).toInt())
+            if (maxOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel)) > 12) return bitmap
+        }
+        val from = shape.inset(0.004f).points
+        val source = FloatArray(8) { from[it] * if (it % 2 == 0) width else height }
+        val target = FloatArray(8) { Quad.WHOLE.points[it] * if (it % 2 == 0) width else height }
+        val matrix = Matrix().apply { setPolyToPoly(source, 0, target, 0, 4) }
+        val straight = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(straight).drawBitmap(bitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+        return straight
     }
 
     private fun sendRecording(phone: PhoneChannel) {
@@ -163,6 +206,8 @@ class ScreenCapture(private val app: ReceiverApp) {
     }
 
     private companion object {
+        const val KEY_60 = "canRecord60"
+        const val KEY_SHAPE = "pictureShape"
         const val ANSWER_TIMEOUT_MS = 60_000L
     }
 }

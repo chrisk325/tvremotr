@@ -12,6 +12,8 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -30,11 +32,20 @@ class CaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var recorder: MediaRecorder? = null
+    private var warper: ScreenWarper? = null
+    private var recording = false
     private var reader: ImageReader? = null
 
     private val projectionEnded = object : MediaProjection.Callback() {
         /** Android ends captures itself, for example when the screen turns off. */
-        override fun onStop() = if (recorder != null) finishRecording() else release()
+        override fun onStop() {
+            if (recording) {
+                finishRecording()
+            } else {
+                release()
+                receiver.capture.onFailed()
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,14 +72,17 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        if (recorder != null) finishRecording()
+        if (recording) finishRecording()
         if (instance === this) instance = null
         super.onDestroy()
     }
 
     fun finishRecording() {
-        val recorder = recorder ?: return
+        val recorder = recorder?.takeIf { recording } ?: return
+        recording = false
         this.recorder = null
+        // Nothing may draw into the encoder's surface once it stops.
+        closeWarper()
         val complete = try {
             recorder.stop()
             true
@@ -80,18 +94,87 @@ class CaptureService : Service() {
         if (complete) receiver.capture.onRecordingFinished() else receiver.capture.onFailed()
     }
 
+    /**
+     * The screen passes through a [ScreenWarper] on its way to the encoder. While the permission
+     * screen still shows plain white, that measures how a projector bends the picture.
+     */
     private fun record(projection: MediaProjection) {
         val screen = screenSize()
-        // Not every box can encode at full resolution.
-        val (recorder, size) = prepareRecorder(fit(screen, 1920)) ?: prepareRecorder(fit(screen, 1280))
-            ?: throw IOException("No working encoder")
-        display = mirror(projection, size, recorder.surface)
-        recorder.start()
+        // 720p, because full HD is too much for the chips in most boxes and projectors.
+        val hd = fit(screen, 1280)
+        val options = listOf(hd to 60, hd to 30, fit(screen, 960) to 30)
+            .filter { (size, fps) -> fps == 30 || receiver.capture.canRecord60 && encoderSupports(size, fps) }
+        val (recorder, option) = options.firstNotNullOfOrNull { option ->
+            prepareRecorder(option.first, option.second)?.let { it to option }
+        } ?: throw IOException("No working encoder")
+        val (size, fps) = option
         this.recorder = recorder
-        receiver.capture.onRecordingStarted()
+        val warper = ScreenWarper(size.width, size.height, fps, recorder.surface).also { this.warper = it }
+        warper.open(
+            onReady = { input ->
+                handler.post {
+                    guarded(warper) {
+                        display = mirror(projection, size, input)
+                        warper.measure { quad -> handler.post { guarded(warper) { startRecording(warper, recorder, fps, quad) } } }
+                    }
+                }
+            },
+            onError = { handler.post { guarded(warper) { throw IOException("No graphics support") } } },
+        )
     }
 
-    private fun prepareRecorder(size: Size): Pair<MediaRecorder, Size>? {
+    private fun startRecording(warper: ScreenWarper, recorder: MediaRecorder, fps: Int, measured: Quad?) {
+        val quad = measured ?: Quad.WHOLE
+        receiver.capture.pictureShape = quad
+        CapturePermissionActivity.closeWhiteScreen()
+        // Give the app underneath a moment to come back, so the video doesn't start with the white screen.
+        handler.postDelayed({
+            guarded(warper) {
+                try {
+                    recorder.start()
+                } catch (e: RuntimeException) {
+                    // Some encoders promise 60 and only fail here. Don't fall for it twice.
+                    if (fps == 60) receiver.capture.canRecord60 = false
+                    throw e
+                }
+                recording = true
+                warper.start(if (quad.isWholeFrame) Quad.WHOLE else quad.inset(0.004f))
+                receiver.capture.onRecordingStarted()
+            }
+        }, 500)
+    }
+
+    /** Runs a step of starting [owner]'s recording, unless that was called off in the meantime. */
+    private fun guarded(owner: ScreenWarper, step: () -> Unit) {
+        if (warper !== owner) return
+        try {
+            step()
+        } catch (_: Exception) {
+            release()
+            receiver.capture.onFailed()
+        }
+    }
+
+    private fun closeWarper() {
+        display?.release()
+        display = null
+        warper?.close()
+        warper = null
+    }
+
+    private fun encoderSupports(size: Size, fps: Int): Boolean = try {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+            codec.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in codec.supportedTypes &&
+                // Software encoders claim a lot but would choke a TV's processor.
+                !codec.name.startsWith("OMX.google.") && !codec.name.startsWith("c2.android.") &&
+                codec.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
+                    ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
+        }
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun prepareRecorder(size: Size, fps: Int): MediaRecorder? {
         @Suppress("DEPRECATION")
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
         return try {
@@ -100,8 +183,8 @@ class CaptureService : Service() {
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             recorder.setVideoSize(size.width, size.height)
-            recorder.setVideoFrameRate(30)
-            recorder.setVideoEncodingBitRate(if (maxOf(size.width, size.height) > 1280) 8_000_000 else 4_000_000)
+            recorder.setVideoFrameRate(fps)
+            recorder.setVideoEncodingBitRate(if (fps == 60) 10_000_000 else 6_000_000)
             // Leave the TV some storage. The size is sent as a 32-bit number, hence the upper limit.
             recorder.setMaxFileSize((filesDir.usableSpace / 2).coerceIn(1_000_000, 1_900_000_000))
             recorder.setOutputFile(output.path)
@@ -110,7 +193,7 @@ class CaptureService : Service() {
             }
             recorder.setOnErrorListener { _, _, _ -> finishRecording() }
             recorder.prepare()
-            recorder to size
+            recorder
         } catch (_: Exception) {
             recorder.release()
             null
@@ -191,8 +274,11 @@ class CaptureService : Service() {
     }
 
     private fun release() {
-        display?.release()
-        display = null
+        CapturePermissionActivity.closeWhiteScreen()
+        closeWarper()
+        recorder?.release()
+        recorder = null
+        recording = false
         reader?.close()
         reader = null
         projection?.let {
