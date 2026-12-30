@@ -46,7 +46,7 @@ class SetupActivity : Activity() {
     override fun onResume() {
         super.onResume()
         isVisible = true
-        if (receiver.state.status == ServerStatus.BuiltInRemote) receiver.startServer()
+        if (receiver.state.status == ServerStatus.Failed) receiver.startServer()
         receiver.observe(onState)
         content.postDelayed(checkAddress, 3_000)
     }
@@ -75,17 +75,18 @@ class SetupActivity : Activity() {
 
         when (state.status) {
             ServerStatus.Starting -> add(label(this, "Starting…", 18f, MUTED))
-            ServerStatus.BuiltInRemote -> {
-                add(
-                    label(
-                        this,
-                        "This device already has a remote service, so you don't need this app. " +
-                            "Open TV Remotr on your phone and pick this TV. You can uninstall the receiver.",
-                        18f, MUTED,
-                    ),
-                )
+            ServerStatus.Failed -> {
+                add(label(this, "Another app is using the network ports this app needs. Restart the TV and try again.", 18f, MUTED))
                 return
             }
+            ServerStatus.BesideGoogle -> add(
+                label(
+                    this,
+                    "This TV also has Google's remote service, which works without this app. For screenshots, screen " +
+                        "recordings and the full app list, choose “${receiver.receiverName}” in TV Remotr on your phone.",
+                    18f, MUTED,
+                ),
+            )
             ServerStatus.Running -> add(
                 label(
                     this,

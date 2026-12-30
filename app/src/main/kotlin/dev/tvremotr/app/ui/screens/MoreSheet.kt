@@ -47,6 +47,7 @@ import dev.tvremotr.app.remote.RemoteState
 import dev.tvremotr.app.ui.components.CaptionedButton
 import dev.tvremotr.app.ui.components.LocalKeySender
 import dev.tvremotr.app.ui.components.Symbol
+import dev.tvremotr.protocol.CaptureAction
 import dev.tvremotr.protocol.TvKey
 
 private class ExtraKey(val key: TvKey, @DrawableRes val icon: Int, val label: String, val tint: Color? = null)
@@ -91,13 +92,15 @@ fun MoreSheet(
     apps: List<AppShortcut>,
     choices: AppChoices,
     onChoose: () -> Unit,
+    recording: Boolean,
+    onCapture: (CaptureAction) -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState()) {
-        MoreContent(apps, choices, onChoose, onLaunch, onAddApp, onRemoveApp)
+        MoreContent(apps, choices, onChoose, recording, onCapture, onLaunch, onAddApp, onRemoveApp)
     }
 }
 
@@ -106,6 +109,8 @@ internal fun MoreContent(
     apps: List<AppShortcut>,
     choices: AppChoices,
     onChoose: () -> Unit,
+    recording: Boolean,
+    onCapture: (CaptureAction) -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
@@ -118,6 +123,7 @@ internal fun MoreContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Apps(apps, choices, onChoose, onLaunch, onAddApp, onRemoveApp)
+        ScreenCaptures(recording, onCapture)
         KeyGrid("Colors", ColorKeys)
         KeyGrid("Watching", Watching)
         KeyGrid("Inputs", Inputs)
@@ -280,6 +286,21 @@ internal fun suggestedName(packageName: String): String {
     val parts = packageName.split('.').filter { it.isNotEmpty() }
     val best = parts.firstOrNull { it.lowercase() !in GenericPackageParts } ?: parts.lastOrNull() ?: packageName
     return best.replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun ScreenCaptures(recording: Boolean, onCapture: (CaptureAction) -> Unit) {
+    SectionTitle("TV screen")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CaptionedButton(R.drawable.ic_screenshot, "Screenshot", Modifier.weight(1f)) {
+            onCapture(CaptureAction.Screenshot)
+        }
+        CaptionedButton(
+            if (recording) R.drawable.ic_stop else R.drawable.ic_screen_record,
+            if (recording) "Stop recording" else "Record screen",
+            Modifier.weight(1f),
+        ) { onCapture(if (recording) CaptureAction.StopRecording else CaptureAction.StartRecording) }
+    }
 }
 
 @Composable

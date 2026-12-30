@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -13,9 +14,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import dev.tvremotr.protocol.CaptureAction
 import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.Identity
 import dev.tvremotr.protocol.KeyDirection
+import dev.tvremotr.protocol.PhoneChannel
 import dev.tvremotr.protocol.REMOTE_PORT
 import dev.tvremotr.protocol.TvApp
 import dev.tvremotr.protocol.TvBackend
@@ -32,8 +35,11 @@ enum class ServerStatus {
     Starting,
     Running,
 
-    /** Something else uses the ports, almost certainly Google's own remote service. */
-    BuiltInRemote,
+    /** Google's own remote service is here too, so this runs beside it on other ports. */
+    BesideGoogle,
+
+    /** Neither set of ports could be used. */
+    Failed,
 }
 
 /** What the setup screen and the overlay show. */
@@ -49,10 +55,12 @@ data class ReceiverState(
  * boot, because the accessibility and keyboard services are bound by the system.
  */
 class ReceiverApp : Application(), TvBackend {
-    private val main = Handler(Looper.getMainLooper())
+    val main = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<(ReceiverState) -> Unit>()
     private lateinit var phoneDir: File
     private lateinit var input: InputRouter
+    lateinit var capture: ScreenCapture
+        private set
     private var server: TvServer? = null
     private var fieldCounter = 0
 
@@ -66,8 +74,11 @@ class ReceiverApp : Application(), TvBackend {
     val deviceName: String
         get() = Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
+    /** What phones call this device when Google's service already uses its plain name. */
+    val receiverName: String get() = "$deviceName (Receiver)"
+
     override val features = Feature.PING or Feature.KEY or Feature.IME or Feature.POWER or Feature.VOLUME or
-        Feature.APP_LINK or Feature.APP_LIST
+        Feature.APP_LINK or Feature.APP_LIST or Feature.SCREEN_CAPTURE
     override val model: String get() = Build.MODEL
     override val vendor: String get() = Build.MANUFACTURER
 
@@ -75,6 +86,7 @@ class ReceiverApp : Application(), TvBackend {
         super.onCreate()
         phoneDir = File(filesDir, "phones").apply { mkdirs() }
         input = InputRouter(this)
+        capture = ScreenCapture(this)
         update { it.copy(phones = pairedCount()) }
         @Suppress("UnspecifiedRegisterReceiverFlag") // A protected system broadcast.
         registerReceiver(VolumeListener(), IntentFilter(VOLUME_CHANGED))
@@ -87,19 +99,27 @@ class ReceiverApp : Application(), TvBackend {
         update { it.copy(status = ServerStatus.Starting) }
         // Creating the key takes seconds on slow boxes.
         thread {
-            val candidate = TvServer(Identity.loadOrCreate(File(filesDir, "identity"), "TV Remotr Receiver"), this)
-            val started = try {
-                candidate.start()
-                true
-            } catch (_: IOException) {
-                false
+            val identity = Identity.loadOrCreate(File(filesDir, "identity"), "TV Remotr Receiver")
+            val ports = if (hasGoogleRemote()) listOf(ALTERNATE_PORT) else listOf(REMOTE_PORT, ALTERNATE_PORT)
+            val started = ports.firstNotNullOfOrNull { port ->
+                try {
+                    // Phones expect pairing one port above the remote port.
+                    port to TvServer(identity, this, pairingPort = port + 1, remotePort = port).apply { start() }
+                } catch (_: IOException) {
+                    null
+                }
             }
             main.post {
-                if (started) {
-                    server = candidate
-                    advertise()
+                started?.let { (port, running) ->
+                    server = running
+                    advertise(port)
                 }
-                update { it.copy(status = if (started) ServerStatus.Running else ServerStatus.BuiltInRemote) }
+                val status = when (started?.first) {
+                    null -> ServerStatus.Failed
+                    REMOTE_PORT -> ServerStatus.Running
+                    else -> ServerStatus.BesideGoogle
+                }
+                update { it.copy(status = status) }
             }
         }
     }
@@ -151,7 +171,7 @@ class ReceiverApp : Application(), TvBackend {
         main.post { update { it.copy(code = null, phones = count) } }
     }
 
-    override fun currentState(): List<ByteArray> = listOfNotNull(volumeMessage(), currentApp?.let(TvReply::appFocus))
+    override fun currentState(): List<ByteArray> = listOfNotNull(volumeMessage(), currentApp?.let(TvReply::appFocus), capture.status())
 
     override fun installedApps(): List<TvApp> =
         listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
@@ -167,6 +187,21 @@ class ReceiverApp : Application(), TvBackend {
 
     override fun onText(text: String) {
         main.post { input.type(text) }
+    }
+
+    override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
+        main.post { capture.handle(action, phone) }
+    }
+
+    fun broadcast(message: ByteArray) {
+        server?.broadcast(message)
+    }
+
+    /** Google's service may not have started yet, so go by whether it's installed, not by free ports. */
+    private fun hasGoogleRemote(): Boolean = try {
+        packageManager.getApplicationInfo("com.google.android.tv.remote.service", 0).enabled
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     override fun onLaunch(link: String) {
@@ -189,11 +224,13 @@ class ReceiverApp : Application(), TvBackend {
         return TvReply.volume(level, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), muted)
     }
 
-    private fun advertise() {
+    private fun advertise(remotePort: Int) {
         val service = NsdServiceInfo().apply {
-            serviceName = deviceName
-            serviceType = "_androidtvremote2._tcp"
-            port = REMOTE_PORT
+            // Beside Google's service, both the name and type differ so that nothing mixes the two up.
+            val standard = remotePort == REMOTE_PORT
+            serviceName = if (standard) deviceName else receiverName
+            serviceType = if (standard) "_androidtvremote2._tcp" else "_tvremotr._tcp"
+            port = remotePort
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) = Unit
@@ -212,6 +249,7 @@ class ReceiverApp : Application(), TvBackend {
     }
 
     private companion object {
+        const val ALTERNATE_PORT = 6476
         const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
     }
 }

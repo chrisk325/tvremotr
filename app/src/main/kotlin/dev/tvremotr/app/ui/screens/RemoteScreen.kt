@@ -1,5 +1,7 @@
 package dev.tvremotr.app.ui.screens
 
+import android.os.SystemClock
+import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +34,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.tvremotr.app.R
 import dev.tvremotr.app.data.AppShortcut
-import dev.tvremotr.protocol.TvKey
+import dev.tvremotr.app.remote.CaptureProgress
 import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.RemoteState
 import dev.tvremotr.app.remote.TvVolume
@@ -61,6 +66,10 @@ import dev.tvremotr.app.ui.components.Symbol
 import dev.tvremotr.app.ui.components.Touchpad
 import dev.tvremotr.app.ui.components.rememberHaptic
 import dev.tvremotr.app.ui.components.squeeze
+import dev.tvremotr.protocol.CaptureAction
+import dev.tvremotr.protocol.CaptureState
+import dev.tvremotr.protocol.TvKey
+import kotlinx.coroutines.delay
 
 enum class PadMode(val label: String, @DrawableRes val icon: Int) {
     DPad("D-pad", R.drawable.ic_gamepad),
@@ -78,6 +87,7 @@ class RemoteActions(
     val onVoice: () -> Unit = {},
     val onMore: () -> Unit = {},
     val onLaunch: (AppShortcut) -> Unit = {},
+    val onCapture: (CaptureAction) -> Unit = {},
 )
 
 @Composable
@@ -107,6 +117,7 @@ fun RemoteScreen(
                     }
                     Column(column, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                         StatusCard(state, actions)
+                        CaptureCard(state.capture, actions.onCapture)
                         Controls(state, apps, actions, short = true, showApps = showAppsBeside)
                     }
                 }
@@ -119,6 +130,7 @@ fun RemoteScreen(
                 ) {
                     TopBar(state, actions)
                     StatusCard(state, actions)
+                    CaptureCard(state.capture, actions.onCapture)
                     PadSelector(mode) { mode = it }
                     Pad(mode, Modifier.weight(1f))
                     Controls(state, apps, actions, short, showApps = !short)
@@ -228,6 +240,67 @@ private fun StatusCard(state: RemoteState, actions: RemoteActions) {
             ) { Text(if (unreachable) "Retry" else "Pair") }
         }
     }
+}
+
+/** Keeps an eye on a recording, from the question on the TV until the file is on the phone. */
+@Composable
+private fun CaptureCard(capture: CaptureProgress, onCapture: (CaptureAction) -> Unit) {
+    val received = capture.received
+    val visible = capture.state != CaptureState.Idle || received != null
+    AnimatedVisibility(visible) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+                .heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val text = when {
+                received != null -> "Saving to your phone… ${(received * 100).toInt()}%"
+                capture.state == CaptureState.Asking -> "Allow screen capture on the TV"
+                capture.state == CaptureState.Recording -> "Recording ${recordingTime(capture.since)}"
+                capture.state == CaptureState.Ready -> "A recording is waiting on the TV"
+                else -> ""
+            }
+            Text(
+                text, Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            val action = when {
+                received != null -> null
+                capture.state == CaptureState.Recording -> "Stop" to CaptureAction.StopRecording
+                capture.state == CaptureState.Ready -> "Save" to CaptureAction.FetchRecording
+                else -> null
+            }
+            if (action != null) {
+                Button(
+                    onClick = { onCapture(action.second) },
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                    ),
+                ) { Text(action.first) }
+            }
+        }
+    }
+}
+
+/** The time since [since] as minutes and seconds, ticking along. */
+@Composable
+private fun recordingTime(since: Long): String {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(since) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(500)
+        }
+    }
+    return DateUtils.formatElapsedTime(((now - since) / 1_000).coerceAtLeast(0))
 }
 
 @Composable

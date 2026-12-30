@@ -7,6 +7,11 @@
     <!-- Asked for only when the voice button is used. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Saves screenshots and recordings; newer versions need no permission for that. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />

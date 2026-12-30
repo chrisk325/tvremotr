@@ -1,16 +1,22 @@
 package dev.tvremotr.app.remote
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import dev.tvremotr.app.data.DiscoveredTv
+import dev.tvremotr.app.data.MediaSink
 import dev.tvremotr.app.data.SavedTv
 import dev.tvremotr.app.data.TvStore
 import dev.tvremotr.app.data.TypingMode
-import dev.tvremotr.protocol.PairingSession
+import dev.tvremotr.protocol.CaptureAction
+import dev.tvremotr.protocol.CaptureState
 import dev.tvremotr.protocol.Identity
+import dev.tvremotr.protocol.MediaKind
+import dev.tvremotr.protocol.PairingSession
 import dev.tvremotr.protocol.TvKey
 import dev.tvremotr.protocol.TvSocketOpener
 import dev.tvremotr.protocol.WrongCodeException
+import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -42,7 +48,8 @@ class TvControllerTest {
     private val store = TvStore(ApplicationProvider.getApplicationContext<Context>())
     private val nearby = MutableStateFlow<List<DiscoveredTv>>(emptyList())
     private val tv = FakeTv()
-    private val controller = TvController(scope, store, opener, { nearby }, tv.remotePort)
+    private val sink = MemorySink()
+    private val controller = TvController(scope, store, opener, { sink }, { nearby })
 
     @After
     fun tearDown() {
@@ -123,6 +130,34 @@ class TvControllerTest {
     }
 
     @Test
+    fun `fetches a finished recording and lets the TV delete it once saved`() {
+        connect()
+        tv.send { message(1003) { int(1, CaptureState.Ready.wire) } }
+        assertEquals(CaptureAction.FetchRecording.wire, tv.nextMessage().message(1002)?.int(1))
+        tv.send { message(1004) { int(1, MediaKind.Video.wire); int(2, 6) } }
+        tv.send { bytes(1005, "abc".toByteArray()) }
+        tv.send { bytes(1005, "def".toByteArray()) }
+        tv.send { message(1006) {} }
+        assertEquals(CaptureAction.ConfirmRecording.wire, tv.nextMessage().message(1002)?.int(1))
+        assertEquals("abcdef", sink.saved)
+    }
+
+    @Test
+    fun `a file cut short is thrown away and stays on the TV`() {
+        connect()
+        tv.send { message(1004) { int(1, MediaKind.Video.wire); int(2, 6) } }
+        tv.send { bytes(1005, "abc".toByteArray()) }
+        tv.send { message(1006) {} }
+        // The ping is answered in order, so by then the file has been dealt with.
+        tv.send { message(8) { int(1, 7) } }
+        assertEquals(7, tv.nextMessage().message(9)?.int(1))
+        onMain { controller.press(TvKey.Home) }
+        assertKey(TvKey.Home, direction = 3) // And not a confirmation.
+        assertEquals(null, sink.saved)
+        assertTrue(sink.discarded)
+    }
+
+    @Test
     fun `reconnects by itself after the link drops`() {
         connect()
         tv.dropConnections()
@@ -136,9 +171,9 @@ class TvControllerTest {
     fun `follows the TV to a new address`() {
         tv.trust(phone.certificate)
         // Nothing listens on this loopback address, so the first attempt is refused.
-        store.saveTv(SavedTv("tv", "TV", "127.0.0.9"))
+        store.saveTv(SavedTv("tv", "TV", "127.0.0.9", port = deadEndPort()))
         nearby.value = listOf(DiscoveredTv("tv", "TV", HOST))
-        val unreachable = TvController(scope, store, opener, { nearby }, deadEndPort())
+        val unreachable = TvController(scope, store, opener, { sink }, { nearby })
         onMain { unreachable.select(store.tvs.value.single()) }
         runBlocking { withTimeout(10_000) { store.tvs.first { it.single().host == HOST } } }
         onMain { unreachable.disconnect() }
@@ -147,7 +182,7 @@ class TvControllerTest {
     @Test
     fun `refuses a different device at the TV's address`() {
         tv.trust(phone.certificate)
-        store.saveTv(SavedTv("tv", "TV", HOST, fingerprint = "someone else"))
+        store.saveTv(SavedTv("tv", "TV", HOST, fingerprint = "someone else", port = tv.remotePort))
         onMain { controller.select(store.tvs.value.single()) }
         awaitStatus(LinkStatus.IdentityChanged)
     }
@@ -164,7 +199,7 @@ class TvControllerTest {
     @Test
     fun `switching TVs talks only to the new one`() {
         connect()
-        store.saveTv(SavedTv("other", "Other", "127.0.0.1", fingerprint = null))
+        store.saveTv(SavedTv("other", "Other", "127.0.0.1", port = tv.remotePort))
         onMain {
             controller.press(TvKey.Home)
             controller.select(store.tvs.value.first { it.id == "other" })
@@ -183,7 +218,7 @@ class TvControllerTest {
     }
 
     private fun select() {
-        store.saveTv(SavedTv("tv", "TV", HOST))
+        store.saveTv(SavedTv("tv", "TV", HOST, port = tv.remotePort))
         onMain { controller.select(store.tvs.value.single()) }
     }
 
@@ -197,6 +232,25 @@ class TvControllerTest {
     private fun assertKey(key: TvKey, direction: Int) {
         val inject = tv.nextMessage().message(10)
         assertEquals(key.code to direction, inject?.int(1) to inject?.int(2))
+    }
+
+    private class MemorySink : MediaSink {
+        private val data = ByteArrayOutputStream()
+
+        @Volatile
+        var saved: String? = null
+
+        @Volatile
+        var discarded = false
+
+        override fun write(data: ByteArray) = this.data.write(data)
+        override fun finish(): Uri {
+            saved = data.toString()
+            return Uri.EMPTY
+        }
+        override fun discard() {
+            discarded = true
+        }
     }
 
     private companion object {

@@ -6,12 +6,13 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import dev.tvremotr.app.data.MediaSaver
 import dev.tvremotr.app.data.TvStore
 import dev.tvremotr.app.net.LanNetwork
 import dev.tvremotr.app.net.TvDiscovery
+import dev.tvremotr.app.remote.TvController
 import dev.tvremotr.protocol.Identity
 import dev.tvremotr.protocol.TvSocketOpener
-import dev.tvremotr.app.remote.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,7 +46,7 @@ class TvRemoteApp : Application() {
             // Kept out of backups: a restored copy would impersonate the old phone.
             Identity.loadOrCreate(noBackupFilesDir, "TV Remotr")
         }
-        controller = TvController(scope, store, opener, discovery::tvs)
+        controller = TvController(scope, store, opener, MediaSaver(this)::open, discovery::tvs)
 
         store.tvs.value.firstOrNull { it.id == store.lastTvId }?.let(controller::restore)
         ProcessLifecycleOwner.get().lifecycle.addObserver(ForegroundConnection())

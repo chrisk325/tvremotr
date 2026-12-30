@@ -2,6 +2,7 @@ package dev.tvremotr.app.data
 
 import android.content.Context
 import androidx.core.content.edit
+import dev.tvremotr.protocol.REMOTE_PORT
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,7 @@ class TvStore(context: Context) {
         tvs.forEach {
             json.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("host", it.host)
-                    .putOpt("fingerprint", it.fingerprint),
+                    .put("port", it.port).putOpt("fingerprint", it.fingerprint),
             )
         }
         prefs.edit { putString(KEY_TVS, json.toString()) }
@@ -90,6 +91,7 @@ class TvStore(context: Context) {
             name = it.getString("name"),
             host = it.getString("host"),
             fingerprint = it.optString("fingerprint").ifEmpty { null },
+            port = it.optInt("port", REMOTE_PORT),
         )
     } ?: emptyList()
 

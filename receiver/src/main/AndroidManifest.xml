@@ -6,11 +6,16 @@
     <!-- Turns the screen back on. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Records the screen, after asking on the TV each time. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <!-- Lets the remote's app shortcuts find installed apps. -->
     <queries>
+        <package android:name="com.google.android.tv.remote.service" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -67,5 +72,18 @@
                 android:name="android.view.im"
                 android:resource="@xml/keyboard" />
         </service>
+
+        <activity
+            android:name=".CapturePermissionActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
+            android:name=".CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

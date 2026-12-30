@@ -1,10 +1,12 @@
 package dev.tvremotr.protocol
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -60,6 +62,38 @@ class TvServerTest {
     }
 
     @Test
+    fun `files arrive intact while other messages keep flowing`() {
+        pair()
+        val expected = ByteArray(3_000_000) { (it * 31).toByte() }
+        tv.screenshot = expected
+        runBlocking {
+            val link = RemoteLink.open(opener, HOST, null, server.localRemotePort)
+            val received = ByteArrayOutputStream()
+            val start = CompletableDeferred<TvMessage.MediaStart>()
+            val end = CompletableDeferred<Unit>()
+            val session = launch(Dispatchers.IO) {
+                try {
+                    link.run {
+                        when (it) {
+                            is TvMessage.Volume -> link.send(PhoneMessage.capture(CaptureAction.Screenshot))
+                            is TvMessage.MediaStart -> start.complete(it)
+                            is TvMessage.MediaChunk -> received.write(it.data)
+                            is TvMessage.MediaEnd -> end.complete(Unit)
+                            else -> Unit
+                        }
+                    }
+                } catch (_: IOException) {
+                    // Hanging up at the end of the test.
+                }
+            }
+            withTimeout(20_000) { end.await() }
+            assertEquals(TvMessage.MediaStart(MediaKind.Image, expected.size), start.await())
+            assertTrue(expected.contentEquals(received.toByteArray()))
+            session.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun `unpaired phones are turned away`() {
         val error = assertThrows(IOException::class.java) {
             runBlocking { RemoteLink.open(opener, HOST, null, server.localRemotePort).run {} }
@@ -85,6 +119,9 @@ class TvServerTest {
         @Volatile
         var code = ""
 
+        @Volatile
+        var screenshot = ByteArray(0)
+
         override val features = Feature.KEY
         override val model = "Box"
         override val vendor = "Test"
@@ -102,6 +139,9 @@ class TvServerTest {
         }
         override fun onText(text: String) {
             events += "text $text"
+        }
+        override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
+            thread { phone.sendMedia(MediaKind.Image, screenshot.size, screenshot.inputStream()) }
         }
         override fun onLaunch(link: String) {
             events += "open $link"

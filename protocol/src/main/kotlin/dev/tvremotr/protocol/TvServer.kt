@@ -2,6 +2,7 @@ package dev.tvremotr.protocol
 
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -16,6 +17,32 @@ import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
+
+/** One connected phone. */
+interface PhoneChannel {
+    /** Queues [message]. Never blocks. */
+    fun send(message: ByteArray)
+
+    /** Sends [message] and waits until it's on its way, so large files don't pile up in memory. */
+    fun sendAndWait(message: ByteArray)
+}
+
+/**
+ * Sends a file in pieces small enough to let other messages through in between. Blocks, also while
+ * another file is on its way to the same phone, because their pieces can't be told apart.
+ */
+fun PhoneChannel.sendMedia(kind: MediaKind, size: Int, content: InputStream) = synchronized(this) {
+    sendAndWait(TvReply.mediaStart(kind, size))
+    val buffer = ByteArray(MEDIA_CHUNK_SIZE)
+    while (true) {
+        val count = content.read(buffer)
+        if (count < 0) break
+        if (count > 0) sendAndWait(TvReply.mediaChunk(buffer.copyOf(count)))
+    }
+    sendAndWait(TvReply.mediaEnd())
+}
+
+private const val MEDIA_CHUNK_SIZE = 128 * 1024
 
 /** The device a [TvServer] controls. Called from background threads. */
 interface TvBackend {
@@ -40,6 +67,7 @@ interface TvBackend {
     fun onKey(code: Int, direction: KeyDirection)
     fun onText(text: String)
     fun onLaunch(link: String)
+    fun onCapture(action: CaptureAction, phone: PhoneChannel)
 }
 
 /** The TV's side of the protocol, for devices that lack Google's own remote service. */
@@ -172,19 +200,32 @@ class TvServer(
             backend.onKey(key.int(1), direction)
         }
         message.message(21)?.message(3)?.message(2)?.string(3)?.let { if (it.isNotEmpty()) backend.onText(it) }
+        message.message(CAPTURE_REQUEST)?.let { request ->
+            CaptureAction.entries.firstOrNull { it.wire == request.int(1) }?.let { backend.onCapture(it, phone) }
+        }
         message.message(90)?.string(1)?.let { if (it.isNotEmpty()) backend.onLaunch(it) }
     }
 
     /** Writes happen on the phone's own thread, so a stalled phone can't hold anyone else up. */
-    private class Phone(private val socket: SSLSocket) : Closeable {
+    private class Phone(private val socket: SSLSocket) : PhoneChannel, Closeable {
         private val writer = ScheduledThreadPoolExecutor(1) { Thread(it, "remote-writer").apply { isDaemon = true } }
         private var pings = 0
 
-        fun send(message: ByteArray) {
+        override fun send(message: ByteArray) {
             try {
                 writer.execute { write(message) }
             } catch (_: RejectedExecutionException) {
                 // Already closed.
+            }
+        }
+
+        override fun sendAndWait(message: ByteArray) {
+            try {
+                // The limit also covers tasks that closing the connection threw away.
+                writer.submit { socket.send(message) }.get(STALLED_MS, TimeUnit.MILLISECONDS)
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw IOException("The phone went away", e)
             }
         }
 
@@ -219,6 +260,7 @@ class TvServer(
         const val HANDSHAKE_TIMEOUT_MS = 10_000
         const val CODE_ENTRY_TIMEOUT_MS = 120_000
         const val PING_MS = 5_000L
+        const val STALLED_MS = 30_000L
 
         /** Phones answer every ping, so three missed ones mean the phone is gone. */
         const val IDLE_TIMEOUT_MS = 16_000

@@ -70,8 +70,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (saved == null) {
             startPairing(tv)
         } else {
-            store.updateTv(tv.id) { it.copy(host = tv.host) }
-            use(saved.copy(host = tv.host))
+            store.updateTv(tv.id) { it.copy(host = tv.host, port = tv.port) }
+            use(saved.copy(host = tv.host, port = tv.port))
         }
     }
 
@@ -85,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pairingJob = viewModelScope.launch {
             try {
                 session = withContext(Dispatchers.IO) {
-                    val opened = PairingSession.start(app.opener, tv.host, app.phoneName)
+                    val opened = PairingSession.start(app.opener, tv.host, app.phoneName, port = tv.port + 1)
                     if (!isActive) opened.close()
                     opened
                 }
@@ -130,7 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 withContext(Dispatchers.IO) { session.finish(code) }
                 val name = store.tvs.value.firstOrNull { it.id == tv.id }?.name ?: tv.name
-                val saved = SavedTv(id = tv.id, name = name, host = tv.host)
+                val saved = SavedTv(id = tv.id, name = name, host = tv.host, port = tv.port)
                 store.saveTv(saved)
                 endPairing()
                 controller.select(saved)
@@ -148,7 +148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startPairing(tv)
     }
 
-    fun pairAgain(tv: SavedTv) = startPairing(DiscoveredTv(tv.id, tv.name, tv.host))
+    fun pairAgain(tv: SavedTv) = startPairing(DiscoveredTv(tv.id, tv.name, tv.host, tv.port))
 
     fun rename(tv: SavedTv, name: String) {
         store.updateTv(tv.id) { it.copy(name = name) }

@@ -23,6 +23,8 @@ need nothing installed.** Boxes without Google's remote service get a small comp
 - **App shortcuts** picked from the apps on the TV. The full list needs the receiver app; Google's built-in
   service doesn't share it, so other TVs offer the apps they were seen using.
 - The phone's **volume buttons** control the TV while the remote is open.
+- **Screenshots and recordings of the TV**, saved to the phone's gallery. Needs the receiver app. Recordings
+  have no sound, and protected video such as Netflix comes out black.
 - A **quick settings tile** that opens the remote.
 - Several TVs, automatic reconnect, and a TV that changes address is found again.
 - Material 3 Expressive design: wallpaper colors, light and dark, shape-morphing buttons, and layouts
@@ -46,7 +48,9 @@ don't. For those, install **TV Remotr Receiver** on the TV (for example from a U
 
 The TV then appears in the phone app by itself, and pairs with a code like any other. It starts with the TV.
 The receiver works on Android 5.0 and newer. It can't do voice search, and which extra keys work depends on
-the app in front. If the TV already has Google's service, the receiver says so and can be uninstalled.
+the app in front. On a TV that has Google's
+service, the receiver runs beside it and is listed as "(Receiver)". Pick that entry for screenshots, screen
+recordings and the full app list.
 
 ### If something doesn't work
 

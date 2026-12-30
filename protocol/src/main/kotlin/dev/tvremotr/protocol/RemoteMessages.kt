@@ -12,7 +12,11 @@ object Feature {
 
     /** Our own addition, only offered by the receiver app: the TV can list its installed apps. */
     const val APP_LIST = 1 shl 20
-    const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK or APP_LIST
+
+    /** Also ours: the TV can send screenshots and recordings of its screen. */
+    const val SCREEN_CAPTURE = 1 shl 21
+    const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK or APP_LIST or
+        SCREEN_CAPTURE
 }
 
 enum class KeyDirection(val wire: Int) { HoldStart(1), HoldEnd(2), Press(3) }
@@ -26,6 +30,39 @@ data class TvApp(val packageName: String, val name: String)
 /** Field numbers of our own messages, far away from the ones Google uses. */
 internal const val APP_LIST_REQUEST = 1000
 internal const val APP_LIST_REPLY = 1001
+internal const val CAPTURE_REQUEST = 1002
+internal const val CAPTURE_STATUS = 1003
+internal const val MEDIA_START = 1004
+internal const val MEDIA_CHUNK = 1005
+internal const val MEDIA_END = 1006
+
+/** What a phone can ask of the TV's screen. */
+enum class CaptureAction(val wire: Int) {
+    Screenshot(1),
+    StartRecording(2),
+    StopRecording(3),
+
+    /** Asks for the finished recording. The TV keeps it until [ConfirmRecording]. */
+    FetchRecording(4),
+    ConfirmRecording(5),
+}
+
+enum class CaptureState(val wire: Int) {
+    Idle(0),
+
+    /** The TV is showing Android's "allow screen capture?" question. */
+    Asking(1),
+    Recording(2),
+
+    /** A recording is finished and waits to be fetched. */
+    Ready(3),
+
+    /** The last request failed because someone said no on the TV. */
+    Denied(4),
+    Failed(5),
+}
+
+enum class MediaKind(val wire: Int) { Image(1), Video(2) }
 
 /** Messages the TV sends on the remote port. */
 sealed interface TvMessage {
@@ -40,6 +77,10 @@ sealed interface TvMessage {
     data class VoiceBegin(val sessionId: Int) : TvMessage
     data class VoiceEnd(val sessionId: Int) : TvMessage
     data class AppList(val apps: List<TvApp>) : TvMessage
+    data class Capture(val state: CaptureState, val seconds: Int) : TvMessage
+    data class MediaStart(val kind: MediaKind, val size: Int) : TvMessage
+    class MediaChunk(val data: ByteArray) : TvMessage
+    data object MediaEnd : TvMessage
     data object Error : TvMessage
     data object Unknown : TvMessage
 
@@ -66,6 +107,16 @@ sealed interface TvMessage {
             msg.message(APP_LIST_REPLY)?.let { list ->
                 return AppList(list.messages(1).map { TvApp(it.string(1), it.string(2)) })
             }
+            msg.message(CAPTURE_STATUS)?.let { status ->
+                val state = CaptureState.entries.firstOrNull { it.wire == status.int(1) } ?: CaptureState.Failed
+                return Capture(state, status.int(2))
+            }
+            msg.message(MEDIA_START)?.let { start ->
+                val kind = MediaKind.entries.firstOrNull { it.wire == start.int(1) } ?: return Unknown
+                return MediaStart(kind, start.int(2))
+            }
+            msg.bytes(MEDIA_CHUNK)?.let { return MediaChunk(it) }
+            if (msg.has(MEDIA_END)) return MediaEnd
             return Unknown
         }
 
@@ -125,6 +176,8 @@ object PhoneMessage {
 
     fun voiceEnd(sessionId: Int): ByteArray = build { message(32) { int(1, sessionId) } }
 
+    fun capture(action: CaptureAction): ByteArray = build { message(CAPTURE_REQUEST) { int(1, action.wire) } }
+
     fun requestApps(): ByteArray = build { message(APP_LIST_REQUEST) {} }
 
     /** Opens a deep link, or an app by package name when [link] has no scheme. */
@@ -158,6 +211,23 @@ object TvReply {
             int(8, if (muted) 1 else 0)
         }
     }
+
+    fun capture(state: CaptureState, seconds: Int = 0): ByteArray = build {
+        message(CAPTURE_STATUS) {
+            int(1, state.wire)
+            int(2, seconds)
+        }
+    }
+
+    fun mediaStart(kind: MediaKind, size: Int): ByteArray = build {
+        message(MEDIA_START) {
+            int(1, kind.wire)
+            int(2, size)
+        }
+    }
+
+    fun mediaChunk(data: ByteArray): ByteArray = build { bytes(MEDIA_CHUNK, data) }
+    fun mediaEnd(): ByteArray = build { message(MEDIA_END) {} }
 
     fun appList(apps: List<TvApp>): ByteArray = build {
         message(APP_LIST_REPLY) {

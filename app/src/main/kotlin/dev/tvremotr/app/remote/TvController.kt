@@ -1,14 +1,19 @@
 package dev.tvremotr.app.remote
 
+import android.net.Uri
+import android.os.SystemClock
 import dev.tvremotr.app.data.DiscoveredTv
+import dev.tvremotr.app.data.MediaSink
 import dev.tvremotr.app.data.SavedTv
 import dev.tvremotr.app.data.TvStore
 import dev.tvremotr.app.data.TypingMode
+import dev.tvremotr.protocol.CaptureAction
+import dev.tvremotr.protocol.CaptureState
 import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.KeyDirection
+import dev.tvremotr.protocol.MediaKind
 import dev.tvremotr.protocol.NotPairedException
 import dev.tvremotr.protocol.PhoneMessage
-import dev.tvremotr.protocol.REMOTE_PORT
 import dev.tvremotr.protocol.RemoteLink
 import dev.tvremotr.protocol.TvApp
 import dev.tvremotr.protocol.TvHungUpException
@@ -65,7 +70,24 @@ data class RemoteState(
     /** Whether the TV can say which apps it has, and its answer once it was asked. */
     val canListApps: Boolean = false,
     val installedApps: List<TvApp>? = null,
+    val canCapture: Boolean = false,
+    val capture: CaptureProgress = CaptureProgress(),
 )
+
+data class CaptureProgress(
+    val state: CaptureState = CaptureState.Idle,
+    /** When the recording started, in elapsed realtime. */
+    val since: Long = 0,
+    /** How much of a file has arrived, from 0 to 1, while one is being received. */
+    val received: Float? = null,
+)
+
+sealed interface CaptureEvent {
+    data class Saved(val kind: MediaKind, val uri: Uri) : CaptureEvent
+    data object NotSaved : CaptureEvent
+    data object Denied : CaptureEvent
+    data object Failed : CaptureEvent
+}
 
 sealed interface VoiceState {
     data object Idle : VoiceState
@@ -87,8 +109,8 @@ class TvController(
     private val scope: CoroutineScope,
     private val store: TvStore,
     private val opener: TvSocketOpener,
+    private val openMedia: (MediaKind) -> MediaSink,
     private val discover: () -> Flow<List<DiscoveredTv>>,
-    private val port: Int = REMOTE_PORT,
 ) : KeySender {
     private val _state = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = _state.asStateFlow()
@@ -100,6 +122,9 @@ class TvController(
     private val _keyboardRequests =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val keyboardRequests: SharedFlow<Unit> = _keyboardRequests.asSharedFlow()
+
+    private val _captureEvents = MutableSharedFlow<CaptureEvent>(extraBufferCapacity = 4)
+    val captureEvents: SharedFlow<CaptureEvent> = _captureEvents.asSharedFlow()
 
     private var connection: Job? = null
 
@@ -150,7 +175,7 @@ class TvController(
         currentLink = null
         link = null
         stopVoice()
-        _state.update { it.copy(status = LinkStatus.Disconnected, textField = null) }
+        _state.update { it.copy(status = LinkStatus.Disconnected, textField = null, capture = CaptureProgress()) }
     }
 
     /** Drops the active TV, e.g. after it was removed. */
@@ -167,6 +192,14 @@ class TvController(
     override fun press(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.Press))
     override fun holdStart(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldStart))
     override fun holdEnd(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldEnd))
+    /** Takes screenshots and controls recordings; results arrive in [captureEvents]. */
+    fun capture(action: CaptureAction) {
+        if (action == CaptureAction.FetchRecording) {
+            _state.update { it.copy(capture = it.capture.copy(received = 0f)) }
+        }
+        send(PhoneMessage.capture(action))
+    }
+
     /** Asks for the TV's apps, which arrive in [RemoteState.installedApps]. */
     fun requestApps() {
         if (_state.value.canListApps) send(PhoneMessage.requestApps())
@@ -249,13 +282,21 @@ class TvController(
             val tv = store.tvs.value.firstOrNull { it.id == tvId } ?: return
             _state.update { it.copy(tv = tv, status = statusWhileConnecting()) }
             try {
-                val opened = RemoteLink.open(opener, tv.host, tv.fingerprint, port)
+                val opened = RemoteLink.open(opener, tv.host, tv.fingerprint, tv.port)
                 currentLink = opened
                 imeCounter = 0
                 fieldCounter = 0
+                val media = IncomingMedia(
+                    openMedia,
+                    onProgress = { scope.launch { ifCurrent(opened) { onMediaProgress(it) } } },
+                    onDone = { kind, uri -> scope.launch { ifCurrent(opened) { onMediaDone(opened, kind, uri) } } },
+                )
                 try {
-                    opened.run { message -> scope.launch { if (currentLink === opened) onMessage(opened, tvId, message) } }
+                    opened.run { message ->
+                        if (!media.handle(message)) scope.launch { ifCurrent(opened) { onMessage(opened, tvId, message) } }
+                    }
                 } finally {
+                    media.abort()
                     opened.close()
                     if (currentLink === opened) {
                         currentLink = null
@@ -273,7 +314,7 @@ class TvController(
                     is TvHungUpException -> if (++hangUps >= MAX_HANG_UPS) return stop(LinkStatus.NeedsPairing)
                 }
                 failures++
-                _state.update { it.copy(status = statusWhileConnecting(), textField = null) }
+                _state.update { it.copy(status = statusWhileConnecting(), textField = null, capture = CaptureProgress()) }
                 waitBeforeRetry(tv)
             }
         }
@@ -301,6 +342,37 @@ class TvController(
         }
     }
 
+    private inline fun ifCurrent(from: RemoteLink, block: () -> Unit) {
+        if (currentLink === from) block()
+    }
+
+    private fun onMediaProgress(received: Float) =
+        _state.update { it.copy(capture = it.capture.copy(received = received)) }
+
+    private fun onMediaDone(from: RemoteLink, kind: MediaKind, uri: Uri?) {
+        _state.update { it.copy(capture = it.capture.copy(received = null)) }
+        // Only now may the TV delete its copy.
+        if (uri != null && kind == MediaKind.Video) from.send(PhoneMessage.capture(CaptureAction.ConfirmRecording))
+        _captureEvents.tryEmit(if (uri != null) CaptureEvent.Saved(kind, uri) else CaptureEvent.NotSaved)
+    }
+
+    private fun onCaptureStatus(from: RemoteLink, message: TvMessage.Capture) {
+        when (message.state) {
+            CaptureState.Denied -> _captureEvents.tryEmit(CaptureEvent.Denied)
+            CaptureState.Failed -> _captureEvents.tryEmit(CaptureEvent.Failed)
+            CaptureState.Ready -> {
+                val alreadyFetching = _state.value.capture.run { state == CaptureState.Ready && received != null }
+                if (alreadyFetching) return
+                from.send(PhoneMessage.capture(CaptureAction.FetchRecording))
+                _state.update { it.copy(capture = CaptureProgress(CaptureState.Ready, received = 0f)) }
+            }
+            else -> {
+                val since = SystemClock.elapsedRealtime() - message.seconds * 1_000L
+                _state.update { it.copy(capture = it.capture.copy(state = message.state, since = since)) }
+            }
+        }
+    }
+
     private fun onMessage(from: RemoteLink, tvId: String, message: TvMessage) {
         when (message) {
             is TvMessage.Started -> {
@@ -314,6 +386,7 @@ class TvController(
                         status = LinkStatus.Connected,
                         isOn = message.isOn,
                         voiceSupported = from.features and Feature.VOICE != 0,
+                        canCapture = from.features and Feature.SCREEN_CAPTURE != 0,
                         canListApps = from.features and Feature.APP_LIST != 0,
                     )
                 }
@@ -321,6 +394,7 @@ class TvController(
             is TvMessage.Volume -> _state.update {
                 it.copy(volume = TvVolume(message.level, message.max, message.muted))
             }
+            is TvMessage.Capture -> onCaptureStatus(from, message)
             is TvMessage.AppList -> _state.update { it.copy(installedApps = message.apps) }
             is TvMessage.AppFocus -> {
                 store.noteAppSeen(message.packageName)

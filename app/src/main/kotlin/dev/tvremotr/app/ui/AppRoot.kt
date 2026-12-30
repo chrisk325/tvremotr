@@ -1,7 +1,11 @@
 package dev.tvremotr.app.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,10 +13,16 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +40,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.tvremotr.app.data.Settings
+import dev.tvremotr.app.remote.CaptureEvent
+import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.VoiceProblem
 import dev.tvremotr.app.remote.VoiceState
 import dev.tvremotr.app.ui.components.LocalHapticsEnabled
@@ -44,6 +56,9 @@ import dev.tvremotr.app.ui.screens.SettingsScreen
 import dev.tvremotr.app.ui.screens.VoicePanel
 import dev.tvremotr.app.ui.screens.appChoices
 import dev.tvremotr.app.ui.theme.TvRemoteTheme
+import dev.tvremotr.protocol.CaptureAction
+import dev.tvremotr.protocol.CaptureState
+import dev.tvremotr.protocol.MediaKind
 import kotlinx.coroutines.launch
 
 @Composable
@@ -124,6 +139,31 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
         else scope.launch { snackbar.showSnackbar("Voice search needs the microphone permission.") }
     }
 
+    var needsReceiver by rememberSaveable { mutableStateOf(false) }
+    var pendingCapture by remember { mutableStateOf<CaptureAction?>(null) }
+    val askForStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = pendingCapture
+        pendingCapture = null
+        if (granted && action != null) controller.capture(action)
+        else scope.launch { snackbar.showSnackbar("Saving to your phone needs the storage permission.") }
+    }
+    val capture: (CaptureAction) -> Unit = { action ->
+        val storageAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+        when {
+            state.status == LinkStatus.Connected && !state.canCapture -> needsReceiver = true
+            storageAllowed -> controller.capture(action)
+            else -> {
+                pendingCapture = action
+                askForStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        controller.captureEvents.collect { event -> launch { snackbar.show(event, context) } }
+    }
+
     if (settings.autoKeyboard) {
         LaunchedEffect(Unit) {
             controller.keyboardRequests.collect {
@@ -151,6 +191,7 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
                 },
                 onMore = { showingMore = true },
                 onLaunch = { controller.launch(it.link) },
+                onCapture = capture,
             ),
         )
         BackHandler(enabled = typing) { typing = false }
@@ -160,11 +201,18 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 
+    if (needsReceiver) NeedsReceiverDialog { needsReceiver = false }
+
     if (showingMore) {
         MoreSheet(
             apps = apps,
             choices = appChoices(state, seenApps),
             onChoose = controller::requestApps,
+            recording = state.capture.state == CaptureState.Recording,
+            onCapture = {
+                capture(it)
+                showingMore = false
+            },
             onLaunch = {
                 controller.launch(it.link)
                 showingMore = false
@@ -174,6 +222,43 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
             onDismiss = { showingMore = false },
         )
     }
+}
+
+private suspend fun SnackbarHostState.show(event: CaptureEvent, context: Context) {
+    when (event) {
+        is CaptureEvent.Saved -> {
+            val isImage = event.kind == MediaKind.Image
+            val message = if (isImage) "Screenshot saved" else "Recording saved"
+            val result = showSnackbar(message, actionLabel = "Open", duration = SnackbarDuration.Long)
+            if (result != SnackbarResult.ActionPerformed) return
+            val view = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(event.uri, if (isImage) "image/png" else "video/mp4")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                context.startActivity(view)
+            } catch (_: ActivityNotFoundException) {
+                showSnackbar("It's in your gallery, in the TV Remotr album.")
+            }
+        }
+        CaptureEvent.NotSaved -> showSnackbar("Couldn't save it. Is your phone's storage full?")
+        CaptureEvent.Denied -> showSnackbar("Screen capture wasn't allowed on the TV.")
+        CaptureEvent.Failed -> showSnackbar("The TV couldn't capture its screen. Try again, or in another app.")
+    }
+}
+
+@Composable
+private fun NeedsReceiverDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Needs the receiver app") },
+        text = {
+            Text(
+                "Google's built-in remote service can't send the screen to a phone. Install or update TV Remotr " +
+                    "Receiver on the TV, then switch to the TV's \"(Receiver)\" entry in this app's list.",
+            )
+        },
+        confirmButton = { Button(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Got it") } },
+    )
 }
 
 @Composable

@@ -30,7 +30,7 @@ class TvDiscovery(context: Context) {
             trySend(found.values.toList())
         }
 
-        val listener = object : NsdManager.DiscoveryListener {
+        class Listener : NsdManager.DiscoveryListener {
             override fun onServiceFound(service: NsdServiceInfo) {
                 toResolve.trySend(service)
             }
@@ -48,13 +48,17 @@ class TvDiscovery(context: Context) {
         }
 
         publish()
-        nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        val listeners = listOf(SERVICE_TYPE, RECEIVER_SERVICE_TYPE).map { type ->
+            Listener().also { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, it) }
+        }
 
         // Older Android versions can only resolve one service at a time, so do them in sequence.
         launch {
             for (service in toResolve) {
-                val host = resolve(service) ?: continue
-                found[service.serviceName] = DiscoveredTv(service.serviceName, service.serviceName, host)
+                val resolved = resolve(service) ?: continue
+                val host = resolved.bestAddress()?.hostAddress ?: continue
+                val name = service.serviceName
+                found[name] = DiscoveredTv(name, name, host, resolved.port)
                 publish()
             }
         }
@@ -62,17 +66,17 @@ class TvDiscovery(context: Context) {
             for (name in lost) if (found.remove(name) != null) publish()
         }
 
-        awaitClose { runCatching { nsd.stopServiceDiscovery(listener) } }
+        awaitClose { listeners.forEach { runCatching { nsd.stopServiceDiscovery(it) } } }
     }
 
-    private suspend fun resolve(service: NsdServiceInfo): String? = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+    private suspend fun resolve(service: NsdServiceInfo): NsdServiceInfo? = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
         suspendCancellableCoroutine { continuation ->
             @Suppress("DEPRECATION") // The replacement needs API 34.
             nsd.resolveService(
                 service,
                 object : NsdManager.ResolveListener {
                     override fun onServiceResolved(info: NsdServiceInfo) {
-                        if (continuation.isActive) continuation.resume(info.bestAddress()?.hostAddress)
+                        if (continuation.isActive) continuation.resume(info)
                     }
 
                     override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
@@ -95,6 +99,9 @@ class TvDiscovery(context: Context) {
 
     private companion object {
         const val SERVICE_TYPE = "_androidtvremote2._tcp"
+
+        /** Our receiver app on a TV that also has Google's service. */
+        const val RECEIVER_SERVICE_TYPE = "_tvremotr._tcp"
         const val RESOLVE_TIMEOUT_MS = 5_000L
     }
 }

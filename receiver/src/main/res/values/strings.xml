@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">TV Remotr Receiver</string>
     <string name="keyboard_name">TV Remotr keyboard</string>
-    <string name="accessibility_description">Lets a phone you paired press Back, Home and the arrow keys, turn the screen off and type on this device. Nothing on the screen is stored or sent anywhere except the text field you are typing in, which goes to your phone.</string>
+    <string name="accessibility_description">Lets a phone you paired press Back, Home and the arrow keys, turn the screen off and type on this device. It also takes a screenshot when you ask for one. The text field you are typing in and your screenshots go to your phone, and nothing is sent anywhere else.</string>
 </resources>
