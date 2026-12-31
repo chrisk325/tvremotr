@@ -20,6 +20,13 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!-- Lets the app use the phone's speech recognition. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TvRemoteApp"
         android:allowBackup="true"

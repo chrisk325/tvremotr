@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,21 +50,24 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import dev.tvremotr.app.R
-import dev.tvremotr.protocol.TvKey
-import dev.tvremotr.protocol.TvTextField
 import dev.tvremotr.app.remote.VoiceState
 import dev.tvremotr.app.ui.components.ActionButton
 import dev.tvremotr.app.ui.components.KeyButton
 import dev.tvremotr.app.ui.components.LocalKeySender
 import dev.tvremotr.app.ui.components.MorphShape
 import dev.tvremotr.app.ui.components.Symbol
+import dev.tvremotr.protocol.TvKey
+import dev.tvremotr.protocol.TvTextField
 import java.text.BreakIterator
 
 /** A panel that slides up over the remote, staying above the phone's keyboard. */
@@ -103,6 +107,10 @@ private fun BottomPanel(visible: Boolean, onDismiss: () -> Unit, content: @Compo
 fun KeyboardPanel(
     visible: Boolean,
     field: TvTextField?,
+    /** Spoken text to add to what's there; [onDictationUsed] is called once it was. */
+    dictation: String?,
+    onDictationUsed: () -> Unit,
+    onDictate: () -> Unit,
     onType: (old: String, new: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -119,6 +127,14 @@ fun KeyboardPanel(
         fun change(new: TextFieldValue) {
             if (new.text != text.text) onType(text.text, new.text)
             text = new
+        }
+
+        LaunchedEffect(dictation) {
+            if (dictation == null) return@LaunchedEffect
+            val space = if (text.text.isEmpty() || text.text.last().isWhitespace()) "" else " "
+            val new = text.text + space + dictation
+            change(TextFieldValue(new, TextRange(new.length)))
+            onDictationUsed()
         }
 
         fun submit() {
@@ -146,6 +162,11 @@ fun KeyboardPanel(
                 imeAction = ImeAction.Go,
             ),
             keyboardActions = KeyboardActions { submit() },
+            trailingIcon = {
+                IconButton(onClick = onDictate, modifier = Modifier.semantics { contentDescription = "Speak" }) {
+                    Symbol(R.drawable.ic_mic)
+                }
+            },
         )
         Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cell = Modifier.weight(1f).fillMaxHeight()
@@ -172,11 +193,12 @@ private fun String.dropLastCharacter(): String {
     return substring(0, characters.preceding(length))
 }
 
-/** Shows that the TV is listening, with a blob that swells with the speaker's voice. */
+/** Shows that the TV or the phone is listening, with a blob that swells with the speaker's voice. */
 @Composable
 fun VoicePanel(state: VoiceState, onDone: () -> Unit) {
     BottomPanel(visible = state != VoiceState.Idle, onDismiss = onDone) {
-        val level = (state as? VoiceState.Listening)?.level ?: 0f
+        val listening = state as? VoiceState.Listening
+        val level = listening?.level ?: 0f
         val swell by animateFloatAsState(level, MaterialTheme.motionScheme.fastSpatialSpec(), label = "voice")
         val morph = remember { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.SoftBurst) }
         Column(
@@ -199,8 +221,13 @@ fun VoicePanel(state: VoiceState, onDone: () -> Unit) {
                 Symbol(R.drawable.ic_mic, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onTertiary)
             }
             Text(
-                if (state is VoiceState.Starting) "Waiting for the TV…" else "Speak now",
+                when {
+                    listening == null -> "One moment…"
+                    listening.text.isEmpty() -> "Speak now"
+                    else -> listening.text
+                },
                 style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
             )
             Button(
                 onClick = onDone,

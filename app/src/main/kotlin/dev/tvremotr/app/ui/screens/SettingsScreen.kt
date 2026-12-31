@@ -115,7 +115,7 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
                 }
 
                 Text(
-                    "TV Remotr ${BuildConfig.VERSION_NAME}\nTalks to the TV directly over your network. Nothing leaves your home.",
+                    "TV Remotr ${BuildConfig.VERSION_NAME}\nTalks to the TV directly over your network. Only voice typing may go online, through your phone's own speech service.",
                     Modifier.padding(horizontal = 8.dp, vertical = 24.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -17,7 +17,8 @@ need nothing installed.** Boxes without Google's remote service get a small comp
   arrows, volume and channel repeat.
 - **Keyboard** that types on the TV as you type on the phone. It opens by itself when a text field is
   selected on the TV, and starts from the text that's already there.
-- **Voice search** through the phone's microphone, on TVs that support it.
+- **Voice**: talks to the TV's own voice search where there is one. Everywhere else the phone turns speech into
+  text and types it on the TV.
 - Power, back, home, menu, volume, mute, channels and media controls, plus input, HDMI 1–4, guide, info,
   captions, audio track, recording, color buttons, sleep and more behind the **⋯** button.
 - **App shortcuts** picked from the apps on the TV. The full list needs the receiver app; Google's built-in
@@ -92,7 +93,8 @@ TV Remotr speaks the same protocol (version 2):
 | Control | 6466 | Mutual TLS carrying small protobuf messages: keys, text, app links, voice, volume. |
 
 The phone's key never leaves the phone, and the app remembers the TV's key, so another device can't pose as
-the TV later. The app talks only to the TV; there are no servers, accounts or analytics.
+the TV later. The app talks only to the TV; there are no servers, accounts or analytics. Voice typing
+uses the phone's own speech service, which may go online.
 
 The receiver implements the TV's side of the same protocol, so the phone app can't tell the difference. It
 presses keys through Android's accessibility and keyboard services, the only ways an ordinary app may.

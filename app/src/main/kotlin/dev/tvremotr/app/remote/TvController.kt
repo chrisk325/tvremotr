@@ -114,7 +114,8 @@ sealed interface CaptureEvent {
 sealed interface VoiceState {
     data object Idle : VoiceState
     data object Starting : VoiceState
-    data class Listening(val level: Float) : VoiceState
+    /** [text] is what was understood so far, when the phone does the listening. */
+    data class Listening(val level: Float, val text: String = "") : VoiceState
 }
 
 enum class VoiceProblem {

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.BackHandler
@@ -49,6 +50,8 @@ import dev.tvremotr.app.cast.CastService
 import dev.tvremotr.app.cast.CastState
 import dev.tvremotr.app.data.Settings
 import dev.tvremotr.app.remote.CaptureEvent
+import dev.tvremotr.app.remote.Dictation
+import dev.tvremotr.app.remote.DictationProblem
 import dev.tvremotr.app.remote.LinkStatus
 import dev.tvremotr.app.remote.VoiceProblem
 import dev.tvremotr.app.remote.VoiceState
@@ -68,6 +71,7 @@ import dev.tvremotr.app.ui.theme.TvRemoteTheme
 import dev.tvremotr.protocol.CaptureAction
 import dev.tvremotr.protocol.CaptureState
 import dev.tvremotr.protocol.MediaKind
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -132,16 +136,45 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    var dictationState by remember { mutableStateOf<VoiceState>(VoiceState.Idle) }
+    /** Spoken text on its way into the keyboard panel. */
+    var dictated by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Spoken text without a text field to go to. */
+    var homelessText by rememberSaveable { mutableStateOf<String?>(null) }
+    val dictation = remember {
+        Dictation(
+            context,
+            onState = { dictationState = it },
+            onText = { text ->
+                if (typing || controller.state.value.textField != null) {
+                    dictated = text
+                    typing = true
+                } else {
+                    homelessText = text
+                }
+            },
+            onProblem = { problem -> scope.launch { snackbar.showSnackbar(explain(problem)) } },
+        )
+    }
+    LaunchedEffect(dictated) {
+        // Text nobody found a place for shouldn't turn up in some unrelated field much later.
+        if (dictated == null) return@LaunchedEffect
+        delay(120_000)
+        dictated = null
+    }
+    DisposableEffect(dictation) { onDispose { dictation.cancel() } }
+
     val startVoice = {
-        controller.startVoice { problem ->
-            scope.launch {
-                snackbar.showSnackbar(
-                    when (problem) {
-                        VoiceProblem.TvUnsupported -> "This TV doesn't take voice from phones. Try its on-screen search."
-                        VoiceProblem.Microphone -> "Couldn't use the microphone."
-                    },
-                )
+        // The TV's own voice search is better at finding things; most boxes don't have it, though.
+        if (state.voiceSupported && !typing) {
+            controller.startVoice { problem ->
+                when (problem) {
+                    VoiceProblem.TvUnsupported -> dictation.start()
+                    VoiceProblem.Microphone -> scope.launch { snackbar.showSnackbar("Couldn't use the microphone.") }
+                }
             }
+        } else {
+            dictation.start()
         }
     }
     val askForMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -206,6 +239,12 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
         controller.captureEvents.collect { event -> launch { snackbar.show(event, context) } }
     }
 
+    val speak = {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) startVoice() else askForMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     if (settings.autoKeyboard) {
         LaunchedEffect(Unit) {
             controller.keyboardRequests.collect {
@@ -226,11 +265,7 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
                 onReconnect = controller::connect,
                 onPairAgain = { state.tv?.let(viewModel::pairAgain) },
                 onKeyboard = { typing = true },
-                onVoice = {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                        PackageManager.PERMISSION_GRANTED
-                    if (granted) startVoice() else askForMicrophone.launch(Manifest.permission.RECORD_AUDIO)
-                },
+                onVoice = speak,
                 onMore = { showingMore = true },
                 onLaunch = { controller.launch(it.link) },
                 onCapture = capture,
@@ -241,12 +276,37 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
             cast = cast,
         )
         BackHandler(enabled = typing) { typing = false }
-        KeyboardPanel(typing, state.textField, onType = controller::type, onDismiss = { typing = false })
+        KeyboardPanel(
+            typing, state.textField,
+            dictation = dictated,
+            onDictationUsed = { dictated = null },
+            onDictate = speak,
+            onType = controller::type,
+            onDismiss = { typing = false },
+        )
         BackHandler(enabled = voice != VoiceState.Idle) { controller.finishVoice() }
         VoicePanel(voice, onDone = controller::finishVoice)
+        BackHandler(enabled = dictationState != VoiceState.Idle) { dictation.cancel() }
+        VoicePanel(dictationState, onDone = dictation::finish)
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 
+    homelessText?.let { text ->
+        SpokenTextDialog(
+            text,
+            onSearch = {
+                homelessText = null
+                controller.launch("https://www.youtube.com/results?search_query=${Uri.encode(text)}")
+            },
+            onKeep = {
+                homelessText = null
+                // Typed as soon as the keyboard opens, which selecting a text box on the TV does.
+                dictated = text
+                scope.launch { snackbar.showSnackbar("Now select a text box on the TV.") }
+            },
+            onDismiss = { homelessText = null },
+        )
+    }
     if (offerSystemCast) SystemCastDialog { offerSystemCast = false }
     if (needsReceiver) NeedsReceiverDialog { needsReceiver = false }
 
@@ -303,6 +363,25 @@ private suspend fun SnackbarHostState.show(event: CaptureEvent, context: Context
         CaptureEvent.Denied -> showSnackbar("Screen capture wasn't allowed on the TV.")
         CaptureEvent.Failed -> showSnackbar("The TV couldn't capture its screen. Try again, or in another app.")
     }
+}
+
+private fun explain(problem: DictationProblem) = when (problem) {
+    DictationProblem.Unavailable -> "This phone has no speech recognition. Try the microphone on your phone's keyboard."
+    DictationProblem.NothingHeard -> "Didn't catch that. Try again."
+    DictationProblem.NoConnection -> "Speech recognition needs an internet connection on this phone."
+    DictationProblem.Failed -> "Speech recognition didn't work. Try again."
+}
+
+/** Asks what to do with spoken text when no text field is selected on the TV. */
+@Composable
+private fun SpokenTextDialog(text: String, onSearch: () -> Unit, onKeep: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("“$text”") },
+        text = { Text("No text box is selected on the TV. Search YouTube right away, or pick a text box and it will be typed there.") },
+        confirmButton = { Button(onClick = onSearch, shapes = ButtonDefaults.shapes()) { Text("Search YouTube") } },
+        dismissButton = { TextButton(onClick = onKeep, shapes = ButtonDefaults.shapes()) { Text("Pick a text box") } },
+    )
 }
 
 private fun Context.screenCaptureIntent(): Intent {
