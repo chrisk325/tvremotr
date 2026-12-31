@@ -127,6 +127,13 @@ class SetupActivity : Activity() {
         } else {
             add(label(this, "Screen recordings have no sound here, because that needs Android 10 or newer.", 16f, MUTED), top = 16)
         }
+        step(
+            done = receiver.nowPlaying.hasAccess,
+            title = "4. Show what's playing (optional)",
+            detail = "Lets your phone show the title, picture and progress of what's playing here. Android calls this " +
+                "“notification access”, but notifications are never read. Without it, your phone only shows the app's name.",
+            "Allow" to { open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+        )
         if (state.phones > 0) {
             val phones = if (state.phones == 1) "1 phone is paired" else "${state.phones} phones are paired"
             step(done = true, title = phones, detail = null, "Forget all" to { receiver.forgetPhones() })

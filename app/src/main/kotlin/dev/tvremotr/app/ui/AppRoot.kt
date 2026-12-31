@@ -57,6 +57,7 @@ import dev.tvremotr.app.ui.components.LocalKeySender
 import dev.tvremotr.app.ui.screens.DevicesScreen
 import dev.tvremotr.app.ui.screens.KeyboardPanel
 import dev.tvremotr.app.ui.screens.MoreSheet
+import dev.tvremotr.app.ui.screens.NowPlayingSheet
 import dev.tvremotr.app.ui.screens.PairingScreen
 import dev.tvremotr.app.ui.screens.RemoteActions
 import dev.tvremotr.app.ui.screens.RemoteScreen
@@ -125,6 +126,7 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
     val seenApps by viewModel.store.seenApps.collectAsStateWithLifecycle()
 
     var typing by rememberSaveable { mutableStateOf(false) }
+    var showingMedia by rememberSaveable { mutableStateOf(false) }
     var showingMore by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -233,6 +235,8 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
                 onLaunch = { controller.launch(it.link) },
                 onCapture = capture,
                 onStopCast = { CastService.stop(context) },
+                onNowPlaying = { showingMedia = true },
+                onMedia = { controller.media(it) },
             ),
             cast = cast,
         )
@@ -245,6 +249,13 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
 
     if (offerSystemCast) SystemCastDialog { offerSystemCast = false }
     if (needsReceiver) NeedsReceiverDialog { needsReceiver = false }
+
+    val playing = state.nowPlaying
+    if (playing == null) {
+        showingMedia = false
+    } else if (showingMedia) {
+        NowPlayingSheet(playing, controller::media, onDismiss = { showingMedia = false })
+    }
 
     if (showingMore) {
         MoreSheet(

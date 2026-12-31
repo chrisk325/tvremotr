@@ -49,6 +49,8 @@ class TvServerTest {
             assertEquals(TvMessage.Volume(3, 15, muted = false), withTimeout(10_000) { volume.await() })
             link.send(PhoneMessage.requestApps())
             assertEquals(tv.installedApps(), withTimeout(10_000) { apps.await() }.apps)
+            link.send(PhoneMessage.media(MediaCommand.Seek, 5_000_000_000))
+            assertEquals("Seek 5000000000", tv.next())
             link.send(PhoneMessage.key(TvKey.Home, KeyDirection.Press))
             link.send(PhoneMessage.key(TvKey.Center, KeyDirection.HoldStart))
             link.send(PhoneMessage.insertText("héllo", 0, 0))
@@ -157,6 +159,9 @@ class TvServerTest {
         }
         override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
             thread { phone.sendMedia(MediaKind.Image, screenshot.size, screenshot.inputStream()) }
+        }
+        override fun onMediaCommand(command: MediaCommand, positionMs: Long) {
+            events += "$command $positionMs"
         }
         override fun onCast(message: CastMessage, phone: PhoneChannel) {
             events += when (message) {

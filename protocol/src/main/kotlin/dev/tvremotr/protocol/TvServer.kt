@@ -71,6 +71,8 @@ interface TvBackend {
     fun onLaunch(link: String)
     fun onCapture(action: CaptureAction, phone: PhoneChannel)
 
+    fun onMediaCommand(command: MediaCommand, positionMs: Long)
+
     /** Part of a phone's screen being shown here. Blocking slows the phone down, as it should. */
     fun onCast(message: CastMessage, phone: PhoneChannel)
     fun onPhoneLeft(phone: PhoneChannel)
@@ -211,6 +213,9 @@ class TvServer(
             backend.onKey(key.int(1), direction)
         }
         message.message(21)?.message(3)?.message(2)?.string(3)?.let { if (it.isNotEmpty()) backend.onText(it) }
+        message.message(MEDIA_COMMAND)?.let { request ->
+            MediaCommand.entries.firstOrNull { it.wire == request.int(1) }?.let { backend.onMediaCommand(it, request.long(2)) }
+        }
         message.message(CAPTURE_REQUEST)?.let { request ->
             CaptureAction.entries.firstOrNull { it.wire == request.int(1) }?.let { backend.onCapture(it, phone) }
         }

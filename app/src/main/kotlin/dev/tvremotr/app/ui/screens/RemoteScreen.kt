@@ -69,6 +69,7 @@ import dev.tvremotr.app.ui.components.rememberHaptic
 import dev.tvremotr.app.ui.components.squeeze
 import dev.tvremotr.protocol.CaptureAction
 import dev.tvremotr.protocol.CaptureState
+import dev.tvremotr.protocol.MediaCommand
 import dev.tvremotr.protocol.TvKey
 import kotlinx.coroutines.delay
 
@@ -90,6 +91,8 @@ class RemoteActions(
     val onLaunch: (AppShortcut) -> Unit = {},
     val onCapture: (CaptureAction) -> Unit = {},
     val onStopCast: () -> Unit = {},
+    val onNowPlaying: () -> Unit = {},
+    val onMedia: (MediaCommand) -> Unit = {},
 )
 
 @Composable
@@ -122,6 +125,7 @@ fun RemoteScreen(
                         StatusCard(state, actions)
                         CaptureCard(state.capture, actions.onCapture)
                         CastCard(cast, actions.onStopCast)
+                        NowPlayingCard(state.nowPlaying, actions.onNowPlaying, actions.onMedia)
                         Controls(state, apps, actions, short = true, showApps = showAppsBeside)
                     }
                 }
@@ -136,6 +140,7 @@ fun RemoteScreen(
                     StatusCard(state, actions)
                     CaptureCard(state.capture, actions.onCapture)
                     CastCard(cast, actions.onStopCast)
+                    NowPlayingCard(state.nowPlaying, actions.onNowPlaying, actions.onMedia)
                     PadSelector(mode) { mode = it }
                     Pad(mode, Modifier.weight(1f))
                     Controls(state, apps, actions, short, showApps = !short)

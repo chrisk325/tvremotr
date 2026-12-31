@@ -1,5 +1,7 @@
 package dev.tvremotr.app.remote
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import dev.tvremotr.app.data.DiscoveredTv
@@ -11,6 +13,7 @@ import dev.tvremotr.protocol.CaptureAction
 import dev.tvremotr.protocol.CaptureState
 import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.KeyDirection
+import dev.tvremotr.protocol.MediaCommand
 import dev.tvremotr.protocol.MediaKind
 import dev.tvremotr.protocol.NotPairedException
 import dev.tvremotr.protocol.PhoneMessage
@@ -25,6 +28,7 @@ import dev.tvremotr.protocol.TvTextField
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -40,6 +44,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LinkStatus {
@@ -71,10 +76,25 @@ data class RemoteState(
     val canListApps: Boolean = false,
     val installedApps: List<TvApp>? = null,
     val canCapture: Boolean = false,
+    val nowPlaying: NowPlaying? = null,
     /** Whether the TV can show this phone's screen. */
     val canCast: Boolean = false,
     val capture: CaptureProgress = CaptureProgress(),
 )
+
+/** What's playing on the TV. */
+data class NowPlaying(
+    val media: TvMessage.NowPlaying,
+    /** When [media] was true, in elapsed realtime. */
+    val asOf: Long,
+    val artwork: Bitmap? = null,
+) {
+    /** How far along it is at [now], given that it kept playing since the TV's last word. */
+    fun positionAt(now: Long): Long {
+        val moved = if (media.isPlaying) now - asOf else 0
+        return (media.positionMs + moved).coerceIn(0, maxOf(media.durationMs, 0))
+    }
+}
 
 data class CaptureProgress(
     val state: CaptureState = CaptureState.Idle,
@@ -177,7 +197,7 @@ class TvController(
         currentLink = null
         link = null
         stopVoice()
-        _state.update { it.copy(status = LinkStatus.Disconnected, textField = null, capture = CaptureProgress()) }
+        _state.update { it.copy(status = LinkStatus.Disconnected, textField = null, capture = CaptureProgress(), nowPlaying = null) }
     }
 
     /** Drops the active TV, e.g. after it was removed. */
@@ -194,6 +214,15 @@ class TvController(
     override fun press(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.Press))
     override fun holdStart(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldStart))
     override fun holdEnd(key: TvKey) = send(PhoneMessage.key(key, KeyDirection.HoldEnd))
+    fun media(command: MediaCommand, positionMs: Long = 0) {
+        send(PhoneMessage.media(command, positionMs))
+        val playing = _state.value.nowPlaying ?: return
+        if (command != MediaCommand.Seek) return
+        // Stay where the finger let go until the TV confirms, rather than jumping back.
+        val moved = playing.copy(media = playing.media.copy(positionMs = positionMs), asOf = SystemClock.elapsedRealtime())
+        _state.update { it.copy(nowPlaying = moved) }
+    }
+
     /** Takes screenshots and controls recordings; results arrive in [captureEvents]. */
     fun capture(action: CaptureAction) {
         if (action == CaptureAction.FetchRecording) {
@@ -316,7 +345,7 @@ class TvController(
                     is TvHungUpException -> if (++hangUps >= MAX_HANG_UPS) return stop(LinkStatus.NeedsPairing)
                 }
                 failures++
-                _state.update { it.copy(status = statusWhileConnecting(), textField = null, capture = CaptureProgress()) }
+                _state.update { it.copy(status = statusWhileConnecting(), textField = null, capture = CaptureProgress(), nowPlaying = null) }
                 waitBeforeRetry(tv)
             }
         }
@@ -396,6 +425,16 @@ class TvController(
             }
             is TvMessage.Volume -> _state.update {
                 it.copy(volume = TvVolume(message.level, message.max, message.muted))
+            }
+            is TvMessage.NowPlaying -> _state.update {
+                it.copy(nowPlaying = NowPlaying(message, SystemClock.elapsedRealtime(), it.nowPlaying?.artwork))
+            }
+            is TvMessage.NothingPlaying -> _state.update { it.copy(nowPlaying = null) }
+            is TvMessage.Artwork -> scope.launch {
+                val image = withContext(Dispatchers.Default) {
+                    BitmapFactory.decodeByteArray(message.image, 0, message.image.size)
+                }
+                ifCurrent(from) { _state.update { it.copy(nowPlaying = it.nowPlaying?.copy(artwork = image)) } }
             }
             is TvMessage.Capture -> onCaptureStatus(from, message)
             is TvMessage.AppList -> _state.update { it.copy(installedApps = message.apps) }

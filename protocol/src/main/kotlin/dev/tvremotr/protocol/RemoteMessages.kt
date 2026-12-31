@@ -18,8 +18,11 @@ object Feature {
 
     /** Ours as well: the TV can show the phone's screen. */
     const val CAST = 1 shl 22
+
+    /** And this: the TV says what it's playing. */
+    const val NOW_PLAYING = 1 shl 23
     const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK or APP_LIST or
-        SCREEN_CAPTURE or CAST
+        SCREEN_CAPTURE or CAST or NOW_PLAYING
 }
 
 enum class KeyDirection(val wire: Int) { HoldStart(1), HoldEnd(2), Press(3) }
@@ -38,6 +41,9 @@ internal const val CAPTURE_STATUS = 1003
 internal const val MEDIA_START = 1004
 internal const val MEDIA_CHUNK = 1005
 internal const val MEDIA_END = 1006
+internal const val NOW_PLAYING = 1007
+internal const val ARTWORK = 1008
+internal const val MEDIA_COMMAND = 1009
 
 /** What a phone can ask of the TV's screen. */
 enum class CaptureAction(val wire: Int) {
@@ -65,6 +71,9 @@ enum class CaptureState(val wire: Int) {
     Failed(5),
 }
 
+/** What a phone can do with whatever is playing on the TV. */
+enum class MediaCommand(val wire: Int) { PlayPause(1), Previous(2), Next(3), Seek(4) }
+
 enum class MediaKind(val wire: Int) { Image(1), Video(2) }
 
 /** Messages the TV sends on the remote port. */
@@ -84,6 +93,20 @@ sealed interface TvMessage {
     data class MediaStart(val kind: MediaKind, val size: Int) : TvMessage
     class MediaChunk(val data: ByteArray) : TvMessage
     data object MediaEnd : TvMessage
+    /** [durationMs] is 0 when unknown, and so is [positionMs] then. */
+    data class NowPlaying(
+        val title: String,
+        val artist: String,
+        val app: String,
+        val isPlaying: Boolean,
+        val positionMs: Long,
+        val durationMs: Long,
+        val canSeek: Boolean,
+    ) : TvMessage
+    data object NothingPlaying : TvMessage
+
+    /** An encoded picture for what's playing; empty when there is none. */
+    class Artwork(val image: ByteArray) : TvMessage
     data object Error : TvMessage
     data object Unknown : TvMessage
 
@@ -110,6 +133,11 @@ sealed interface TvMessage {
             msg.message(APP_LIST_REPLY)?.let { list ->
                 return AppList(list.messages(1).map { TvApp(it.string(1), it.string(2)) })
             }
+            msg.message(NOW_PLAYING)?.let {
+                if (it.string(1).isEmpty()) return NothingPlaying
+                return NowPlaying(it.string(1), it.string(2), it.string(3), it.bool(4), it.long(5), it.long(6), it.bool(7))
+            }
+            msg.bytes(ARTWORK)?.let { return Artwork(it) }
             msg.message(CAPTURE_STATUS)?.let { status ->
                 val state = CaptureState.entries.firstOrNull { it.wire == status.int(1) } ?: CaptureState.Failed
                 return Capture(state, status.int(2))
@@ -181,6 +209,13 @@ object PhoneMessage {
 
     fun capture(action: CaptureAction): ByteArray = build { message(CAPTURE_REQUEST) { int(1, action.wire) } }
 
+    fun media(command: MediaCommand, positionMs: Long = 0): ByteArray = build {
+        message(MEDIA_COMMAND) {
+            int(1, command.wire)
+            long(2, positionMs)
+        }
+    }
+
     fun requestApps(): ByteArray = build { message(APP_LIST_REQUEST) {} }
 
     /** Opens a deep link, or an app by package name when [link] has no scheme. */
@@ -214,6 +249,22 @@ object TvReply {
             int(8, if (muted) 1 else 0)
         }
     }
+
+    /** Null when nothing is playing. */
+    fun nowPlaying(playing: TvMessage.NowPlaying?): ByteArray = build {
+        message(NOW_PLAYING) {
+            if (playing == null) return@message
+            string(1, playing.title)
+            string(2, playing.artist)
+            string(3, playing.app)
+            int(4, if (playing.isPlaying) 1 else 0)
+            long(5, playing.positionMs)
+            long(6, playing.durationMs)
+            int(7, if (playing.canSeek) 1 else 0)
+        }
+    }
+
+    fun artwork(image: ByteArray): ByteArray = build { bytes(ARTWORK, image) }
 
     fun capture(state: CaptureState, seconds: Int = 0): ByteArray = build {
         message(CAPTURE_STATUS) {

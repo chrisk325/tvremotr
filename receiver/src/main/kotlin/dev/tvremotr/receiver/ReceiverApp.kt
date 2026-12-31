@@ -19,6 +19,7 @@ import dev.tvremotr.protocol.CastMessage
 import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.Identity
 import dev.tvremotr.protocol.KeyDirection
+import dev.tvremotr.protocol.MediaCommand
 import dev.tvremotr.protocol.PhoneChannel
 import dev.tvremotr.protocol.REMOTE_PORT
 import dev.tvremotr.protocol.TvApp
@@ -62,6 +63,8 @@ class ReceiverApp : Application(), TvBackend {
     private lateinit var input: InputRouter
     lateinit var capture: ScreenCapture
         private set
+    lateinit var nowPlaying: NowPlaying
+        private set
     val cast = CastPlayer(this)
     private var server: TvServer? = null
     private var fieldCounter = 0
@@ -71,7 +74,8 @@ class ReceiverApp : Application(), TvBackend {
 
     /** The app in front, as far as the accessibility service can tell. */
     @Volatile
-    private var currentApp: String? = null
+    var currentApp: String? = null
+        private set
 
     val deviceName: String
         get() = Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -80,7 +84,8 @@ class ReceiverApp : Application(), TvBackend {
     val receiverName: String get() = "$deviceName (Receiver)"
 
     override val features = Feature.PING or Feature.KEY or Feature.IME or Feature.POWER or Feature.VOLUME or
-        Feature.APP_LINK or Feature.APP_LIST or Feature.SCREEN_CAPTURE or Feature.CAST
+        Feature.APP_LINK or Feature.APP_LIST or Feature.SCREEN_CAPTURE or Feature.CAST or
+        Feature.NOW_PLAYING
     override val model: String get() = Build.MODEL
     override val vendor: String get() = Build.MANUFACTURER
 
@@ -89,6 +94,7 @@ class ReceiverApp : Application(), TvBackend {
         phoneDir = File(filesDir, "phones").apply { mkdirs() }
         input = InputRouter(this)
         capture = ScreenCapture(this)
+        nowPlaying = NowPlaying(this)
         update { it.copy(phones = pairedCount()) }
         @Suppress("UnspecifiedRegisterReceiverFlag") // A protected system broadcast.
         registerReceiver(VolumeListener(), IntentFilter(VOLUME_CHANGED))
@@ -173,7 +179,7 @@ class ReceiverApp : Application(), TvBackend {
         main.post { update { it.copy(code = null, phones = count) } }
     }
 
-    override fun currentState(): List<ByteArray> = listOfNotNull(volumeMessage(), currentApp?.let(TvReply::appFocus), capture.status())
+    override fun currentState(): List<ByteArray> = listOfNotNull(volumeMessage(), currentApp?.let(TvReply::appFocus), capture.status()) + nowPlaying.currentState()
 
     override fun installedApps(): List<TvApp> =
         listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
@@ -193,6 +199,10 @@ class ReceiverApp : Application(), TvBackend {
 
     override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
         main.post { capture.handle(action, phone) }
+    }
+
+    override fun onMediaCommand(command: MediaCommand, positionMs: Long) {
+        main.post { nowPlaying.control(command, positionMs) }
     }
 
     override fun onCast(message: CastMessage, phone: PhoneChannel) = cast.handle(message, phone)

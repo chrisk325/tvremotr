@@ -23,6 +23,7 @@ need nothing installed.** Boxes without Google's remote service get a small comp
 - **App shortcuts** picked from the apps on the TV. The full list needs the receiver app; Google's built-in
   service doesn't share it, so other TVs offer the apps they were seen using.
 - The phone's **volume buttons** control the TV while the remote is open.
+- **Now playing**: title, artwork and progress of what's on the TV, with seeking. Needs the receiver app.
 - **Cast your phone** to the TV, screen and sound. Needs the receiver app; for other TVs the button opens
   Android's own casting.
 - **Screenshots and recordings of the TV**, saved to the phone's gallery. Needs the receiver app. Recordings

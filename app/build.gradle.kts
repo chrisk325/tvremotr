@@ -15,8 +15,8 @@ android {
         // API 37 blocks local-network sockets behind a runtime permission. Until the app
         // requests ACCESS_LOCAL_NETWORK, it has to keep targeting 36.
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

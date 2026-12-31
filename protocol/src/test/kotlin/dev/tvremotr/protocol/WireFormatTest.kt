@@ -53,6 +53,14 @@ class WireFormatTest {
     }
 
     @Test
+    fun `what's playing survives the trip`() {
+        val playing = TvMessage.NowPlaying("Dune: Part Three", "", "Nuvio", true, 1_000, 8_400_000, canSeek = true)
+        assertEquals(playing, TvMessage.parse(TvReply.nowPlaying(playing)))
+        assertEquals(TvMessage.NothingPlaying, TvMessage.parse(TvReply.nowPlaying(null)))
+        assertEquals(0, (TvMessage.parse(TvReply.artwork(ByteArray(0))) as TvMessage.Artwork).image.size)
+    }
+
+    @Test
     fun `pairing secret matches the reference implementation`() {
         val secret = pairingSecret("7E4F2A", certificate(PHONE_CERT), certificate(TV_CERT))
         assertBytes("7e4cab6137d570fa2529ff39b3d4603ae9c76c2d29e8aba3f08886da38c7c49b", secret)
