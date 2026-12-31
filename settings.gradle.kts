@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "tvremotr"
-include(":app", ":protocol", ":receiver")
+include(":app", ":media", ":protocol", ":receiver")

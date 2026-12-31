@@ -94,6 +94,21 @@ class TvServerTest {
     }
 
     @Test
+    fun `a cast arrives in order and its end is noticed`() {
+        pair()
+        CastLink.open(opener, HOST, server.localRemotePort, knownFingerprint = null).use { cast ->
+            cast.send(CastMessage.VideoSize(1920, 1088))
+            cast.send(CastMessage.Media(isVideo = true, isConfig = true, timeUs = 0, data = byteArrayOf(1, 2)))
+            cast.keepAlive()
+            cast.send(CastMessage.Media(isVideo = false, isConfig = false, timeUs = 9_000_000_000, data = byteArrayOf(3)))
+            assertEquals("size 1920x1088", tv.next())
+            assertEquals("video config=true at 0: 1,2", tv.next())
+            assertEquals("sound config=false at 9000000000: 3", tv.next())
+        }
+        assertEquals("left", tv.next())
+    }
+
+    @Test
     fun `unpaired phones are turned away`() {
         val error = assertThrows(IOException::class.java) {
             runBlocking { RemoteLink.open(opener, HOST, null, server.localRemotePort).run {} }
@@ -142,6 +157,16 @@ class TvServerTest {
         }
         override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
             thread { phone.sendMedia(MediaKind.Image, screenshot.size, screenshot.inputStream()) }
+        }
+        override fun onCast(message: CastMessage, phone: PhoneChannel) {
+            events += when (message) {
+                is CastMessage.VideoSize -> "size ${message.width}x${message.height}"
+                is CastMessage.Media -> "${if (message.isVideo) "video" else "sound"} config=${message.isConfig} " +
+                    "at ${message.timeUs}: ${message.data.joinToString(",")}"
+            }
+        }
+        override fun onPhoneLeft(phone: PhoneChannel) {
+            events += "left"
         }
         override fun onLaunch(link: String) {
             events += "open $link"

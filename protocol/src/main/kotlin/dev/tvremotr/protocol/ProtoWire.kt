@@ -20,6 +20,13 @@ class ProtoWriter {
         }
     }
 
+    fun long(field: Int, value: Long) = apply {
+        if (value != 0L) {
+            tag(field, WIRE_VARINT)
+            varint(value)
+        }
+    }
+
     fun string(field: Int, value: String) = apply {
         if (value.isNotEmpty()) bytes(field, value.toByteArray(Charsets.UTF_8))
     }
@@ -55,6 +62,7 @@ class ProtoMessage private constructor(
 ) {
     fun has(field: Int) = field in varints || field in blobs
     fun int(field: Int): Int = varints[field]?.toInt() ?: 0
+    fun long(field: Int): Long = varints[field] ?: 0
     fun bool(field: Int): Boolean = varints[field] != null && varints[field] != 0L
     fun string(field: Int): String = bytes(field)?.toString(Charsets.UTF_8).orEmpty()
     fun bytes(field: Int): ByteArray? = blobs[field]?.last()

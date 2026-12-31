@@ -25,6 +25,8 @@ interface PhoneChannel {
 
     /** Sends [message] and waits until it's on its way, so large files don't pile up in memory. */
     fun sendAndWait(message: ByteArray)
+
+    fun hangUp()
 }
 
 /**
@@ -68,6 +70,10 @@ interface TvBackend {
     fun onText(text: String)
     fun onLaunch(link: String)
     fun onCapture(action: CaptureAction, phone: PhoneChannel)
+
+    /** Part of a phone's screen being shown here. Blocking slows the phone down, as it should. */
+    fun onCast(message: CastMessage, phone: PhoneChannel)
+    fun onPhoneLeft(phone: PhoneChannel)
 }
 
 /** The TV's side of the protocol, for devices that lack Google's own remote service. */
@@ -180,6 +186,7 @@ class TvServer(
         } finally {
             phones -= phone
             phone.close()
+            backend.onPhoneLeft(phone)
         }
     }
 
@@ -190,6 +197,10 @@ class TvServer(
             phone.send(TvReply.started(isOn = true))
             backend.currentState().forEach(phone::send)
             phone.startPinging()
+        }
+        CastMessage.parse(message)?.let {
+            backend.onCast(it, phone)
+            return
         }
         // Collecting names can be slow, and must not hold up key presses.
         if (message.has(APP_LIST_REQUEST)) {
@@ -228,6 +239,8 @@ class TvServer(
                 throw IOException("The phone went away", e)
             }
         }
+
+        override fun hangUp() = close()
 
         fun startPinging() {
             writer.scheduleWithFixedDelay({ write(TvReply.ping(++pings)) }, PING_MS, PING_MS, TimeUnit.MILLISECONDS)

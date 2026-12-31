@@ -1,7 +1,7 @@
-package dev.tvremotr.receiver
+package dev.tvremotr.media
 
 /** Gives audio samples their place in time: evenly spaced, but catching up after gaps. */
-class SampleClock(private val rate: Int) {
+internal class SampleClock(private val rate: Int) {
     private var start = Long.MIN_VALUE
     private var frames = 0L
 

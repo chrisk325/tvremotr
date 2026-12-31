@@ -15,6 +15,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import dev.tvremotr.protocol.CaptureAction
+import dev.tvremotr.protocol.CastMessage
 import dev.tvremotr.protocol.Feature
 import dev.tvremotr.protocol.Identity
 import dev.tvremotr.protocol.KeyDirection
@@ -61,6 +62,7 @@ class ReceiverApp : Application(), TvBackend {
     private lateinit var input: InputRouter
     lateinit var capture: ScreenCapture
         private set
+    val cast = CastPlayer(this)
     private var server: TvServer? = null
     private var fieldCounter = 0
 
@@ -78,7 +80,7 @@ class ReceiverApp : Application(), TvBackend {
     val receiverName: String get() = "$deviceName (Receiver)"
 
     override val features = Feature.PING or Feature.KEY or Feature.IME or Feature.POWER or Feature.VOLUME or
-        Feature.APP_LINK or Feature.APP_LIST or Feature.SCREEN_CAPTURE
+        Feature.APP_LINK or Feature.APP_LIST or Feature.SCREEN_CAPTURE or Feature.CAST
     override val model: String get() = Build.MODEL
     override val vendor: String get() = Build.MANUFACTURER
 
@@ -192,6 +194,10 @@ class ReceiverApp : Application(), TvBackend {
     override fun onCapture(action: CaptureAction, phone: PhoneChannel) {
         main.post { capture.handle(action, phone) }
     }
+
+    override fun onCast(message: CastMessage, phone: PhoneChannel) = cast.handle(message, phone)
+
+    override fun onPhoneLeft(phone: PhoneChannel) = cast.stop(phone)
 
     fun broadcast(message: ByteArray) {
         server?.broadcast(message)

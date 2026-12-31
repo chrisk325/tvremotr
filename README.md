@@ -23,6 +23,8 @@ need nothing installed.** Boxes without Google's remote service get a small comp
 - **App shortcuts** picked from the apps on the TV. The full list needs the receiver app; Google's built-in
   service doesn't share it, so other TVs offer the apps they were seen using.
 - The phone's **volume buttons** control the TV while the remote is open.
+- **Cast your phone** to the TV, screen and sound. Needs the receiver app; for other TVs the button opens
+  Android's own casting.
 - **Screenshots and recordings of the TV**, saved to the phone's gallery. Needs the receiver app. Recordings
   are 720p at 60 fps, and straightened if a projector's keystone correction bends them. Sound needs Android 10 or newer on the TV and an app that allows it, and protected video such as Netflix comes out black.
 - A **quick settings tile** that opens the remote.
@@ -96,6 +98,7 @@ presses keys through Android's accessibility and keyboard services, the only way
 
 ```
 protocol/     wire format, TLS, pairing, and both ends of the connection
+media/        capturing and encoding sound, shared by both apps
 receiver/     the companion app for TVs without a remote service
 app/src/main/kotlin/dev/tvremotr/app/
   remote/     keeps the connection alive; typing and voice

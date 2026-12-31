@@ -71,6 +71,8 @@ data class RemoteState(
     val canListApps: Boolean = false,
     val installedApps: List<TvApp>? = null,
     val canCapture: Boolean = false,
+    /** Whether the TV can show this phone's screen. */
+    val canCast: Boolean = false,
     val capture: CaptureProgress = CaptureProgress(),
 )
 
@@ -387,6 +389,7 @@ class TvController(
                         isOn = message.isOn,
                         voiceSupported = from.features and Feature.VOICE != 0,
                         canCapture = from.features and Feature.SCREEN_CAPTURE != 0,
+                        canCast = from.features and Feature.CAST != 0,
                         canListApps = from.features and Feature.APP_LIST != 0,
                     )
                 }

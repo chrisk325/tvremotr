@@ -15,8 +15,8 @@ android {
         // API 37 blocks local-network sockets behind a runtime permission. Until the app
         // requests ACCESS_LOCAL_NETWORK, it has to keep targeting 36.
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -59,6 +59,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":media"))
     implementation(project(":protocol"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

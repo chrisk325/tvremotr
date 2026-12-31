@@ -12,8 +12,8 @@ android {
         applicationId = "dev.tvremotr.receiver"
         minSdk = 21 // Cheap TV boxes run very old Android versions.
         targetSdk = 36 // See app/build.gradle.kts.
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0"
     }
 
     buildTypes {
@@ -32,6 +32,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":media"))
     implementation(project(":protocol"))
     testImplementation(libs.junit)
 }

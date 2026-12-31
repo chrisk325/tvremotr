@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.tvremotr.app.R
+import dev.tvremotr.app.cast.CastState
 import dev.tvremotr.app.data.AppShortcut
 import dev.tvremotr.app.remote.CaptureProgress
 import dev.tvremotr.app.remote.LinkStatus
@@ -88,6 +89,7 @@ class RemoteActions(
     val onMore: () -> Unit = {},
     val onLaunch: (AppShortcut) -> Unit = {},
     val onCapture: (CaptureAction) -> Unit = {},
+    val onStopCast: () -> Unit = {},
 )
 
 @Composable
@@ -96,6 +98,7 @@ fun RemoteScreen(
     apps: List<AppShortcut>,
     actions: RemoteActions,
     initialMode: PadMode = PadMode.DPad,
+    cast: CastState = CastState.Off,
 ) {
     var mode by rememberSaveable { mutableStateOf(initialMode) }
 
@@ -118,6 +121,7 @@ fun RemoteScreen(
                     Column(column, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                         StatusCard(state, actions)
                         CaptureCard(state.capture, actions.onCapture)
+                        CastCard(cast, actions.onStopCast)
                         Controls(state, apps, actions, short = true, showApps = showAppsBeside)
                     }
                 }
@@ -131,6 +135,7 @@ fun RemoteScreen(
                     TopBar(state, actions)
                     StatusCard(state, actions)
                     CaptureCard(state.capture, actions.onCapture)
+                    CastCard(cast, actions.onStopCast)
                     PadSelector(mode) { mode = it }
                     Pad(mode, Modifier.weight(1f))
                     Controls(state, apps, actions, short, showApps = !short)
@@ -247,6 +252,33 @@ private fun StatusCard(state: RemoteState, actions: RemoteActions) {
 private fun CaptureCard(capture: CaptureProgress, onCapture: (CaptureAction) -> Unit) {
     val received = capture.received
     val visible = capture.state != CaptureState.Idle || received != null
+    val text = when {
+        received != null -> "Saving to your phone… ${(received * 100).toInt()}%"
+        capture.state == CaptureState.Asking -> "Allow screen capture on the TV"
+        capture.state == CaptureState.Recording -> "Recording ${recordingTime(capture.since)}"
+        capture.state == CaptureState.Ready -> "A recording is waiting on the TV"
+        else -> ""
+    }
+    val action = when {
+        received != null -> null
+        capture.state == CaptureState.Recording -> "Stop" to CaptureAction.StopRecording
+        capture.state == CaptureState.Ready -> "Save" to CaptureAction.FetchRecording
+        else -> null
+    }
+    ActivityCard(visible, text, action?.first) { action?.let { onCapture(it.second) } }
+}
+
+@Composable
+private fun CastCard(cast: CastState, onStop: () -> Unit) = ActivityCard(
+    visible = cast != CastState.Off,
+    text = if (cast == CastState.Starting) "Connecting your screen…" else "Your phone is on the TV",
+    action = "Stop",
+    onAction = onStop,
+)
+
+/** Something that goes on in the background, with a button to end it. */
+@Composable
+private fun ActivityCard(visible: Boolean, text: String, action: String?, onAction: () -> Unit) {
     AnimatedVisibility(visible) {
         Row(
             Modifier
@@ -258,33 +290,20 @@ private fun CaptureCard(capture: CaptureProgress, onCapture: (CaptureAction) -> 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val text = when {
-                received != null -> "Saving to your phone… ${(received * 100).toInt()}%"
-                capture.state == CaptureState.Asking -> "Allow screen capture on the TV"
-                capture.state == CaptureState.Recording -> "Recording ${recordingTime(capture.since)}"
-                capture.state == CaptureState.Ready -> "A recording is waiting on the TV"
-                else -> ""
-            }
             Text(
                 text, Modifier.weight(1f),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )
-            val action = when {
-                received != null -> null
-                capture.state == CaptureState.Recording -> "Stop" to CaptureAction.StopRecording
-                capture.state == CaptureState.Ready -> "Save" to CaptureAction.FetchRecording
-                else -> null
-            }
             if (action != null) {
                 Button(
-                    onClick = { onCapture(action.second) },
+                    onClick = onAction,
                     shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.tertiary,
                         contentColor = MaterialTheme.colorScheme.onTertiary,
                     ),
-                ) { Text(action.first) }
+                ) { Text(action) }
             }
         }
     }

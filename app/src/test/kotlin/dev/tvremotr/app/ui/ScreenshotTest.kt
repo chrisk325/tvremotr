@@ -87,7 +87,7 @@ class ScreenshotTest {
     fun tablet() = shoot("remote-tablet") { RemoteScreen(connected, DefaultApps, RemoteActions()) }
 
     @Test
-    fun more() = shoot("more") { MoreContent(DefaultApps, AppChoices(emptyList(), complete = false, loading = false), {}, false, {}, {}, {}, {}) }
+    fun more() = shoot("more") { MoreContent(DefaultApps, AppChoices(emptyList(), complete = false, loading = false), {}, false, {}, false, {}, {}, {}, {}) }
 
     @Test
     fun devices() = shoot("devices") {

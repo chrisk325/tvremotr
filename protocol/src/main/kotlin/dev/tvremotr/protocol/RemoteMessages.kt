@@ -15,8 +15,11 @@ object Feature {
 
     /** Also ours: the TV can send screenshots and recordings of its screen. */
     const val SCREEN_CAPTURE = 1 shl 21
+
+    /** Ours as well: the TV can show the phone's screen. */
+    const val CAST = 1 shl 22
     const val ALL = PING or KEY or IME or VOICE or POWER or VOLUME or APP_LINK or APP_LIST or
-        SCREEN_CAPTURE
+        SCREEN_CAPTURE or CAST
 }
 
 enum class KeyDirection(val wire: Int) { HoldStart(1), HoldEnd(2), Press(3) }

@@ -1,4 +1,4 @@
-package dev.tvremotr.receiver
+package dev.tvremotr.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

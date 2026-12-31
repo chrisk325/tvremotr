@@ -1,11 +1,15 @@
 package dev.tvremotr.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +27,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +44,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.tvremotr.app.cast.CastProblem
+import dev.tvremotr.app.cast.CastService
+import dev.tvremotr.app.cast.CastState
 import dev.tvremotr.app.data.Settings
 import dev.tvremotr.app.remote.CaptureEvent
 import dev.tvremotr.app.remote.LinkStatus
@@ -139,6 +147,38 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
         else scope.launch { snackbar.showSnackbar("Voice search needs the microphone permission.") }
     }
 
+    val cast by CastService.state.collectAsStateWithLifecycle()
+    var offerSystemCast by rememberSaveable { mutableStateOf(false) }
+    val askForScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val permission = result.data
+        if (result.resultCode == Activity.RESULT_OK && permission != null) CastService.start(context, permission)
+    }
+    // Whatever the answer, the picture works; the permission only adds the sound.
+    val askForSound = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        askForScreen.launch(context.screenCaptureIntent())
+    }
+    val toggleCast = {
+        when {
+            cast != CastState.Off -> CastService.stop(context)
+            !state.canCast -> offerSystemCast = true
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !CastService.canCaptureSound(context) ->
+                askForSound.launch(Manifest.permission.RECORD_AUDIO)
+            else -> askForScreen.launch(context.screenCaptureIntent())
+        }
+    }
+    LaunchedEffect(Unit) {
+        CastService.problems.collect { problem ->
+            launch {
+                snackbar.showSnackbar(
+                    when (problem) {
+                        CastProblem.CantStart -> "Couldn't start casting. Check that the TV is connected and try again."
+                        CastProblem.Ended -> "The TV stopped showing your phone."
+                    },
+                )
+            }
+        }
+    }
+
     var needsReceiver by rememberSaveable { mutableStateOf(false) }
     var pendingCapture by remember { mutableStateOf<CaptureAction?>(null) }
     val askForStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -192,7 +232,9 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
                 onMore = { showingMore = true },
                 onLaunch = { controller.launch(it.link) },
                 onCapture = capture,
+                onStopCast = { CastService.stop(context) },
             ),
+            cast = cast,
         )
         BackHandler(enabled = typing) { typing = false }
         KeyboardPanel(typing, state.textField, onType = controller::type, onDismiss = { typing = false })
@@ -201,6 +243,7 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 
+    if (offerSystemCast) SystemCastDialog { offerSystemCast = false }
     if (needsReceiver) NeedsReceiverDialog { needsReceiver = false }
 
     if (showingMore) {
@@ -211,6 +254,11 @@ private fun Remote(viewModel: MainViewModel, settings: Settings) {
             recording = state.capture.state == CaptureState.Recording,
             onCapture = {
                 capture(it)
+                showingMore = false
+            },
+            casting = cast != CastState.Off,
+            onCast = {
+                toggleCast()
                 showingMore = false
             },
             onLaunch = {
@@ -244,6 +292,46 @@ private suspend fun SnackbarHostState.show(event: CaptureEvent, context: Context
         CaptureEvent.Denied -> showSnackbar("Screen capture wasn't allowed on the TV.")
         CaptureEvent.Failed -> showSnackbar("The TV couldn't capture its screen. Try again, or in another app.")
     }
+}
+
+private fun Context.screenCaptureIntent(): Intent {
+    val manager = getSystemService(MediaProjectionManager::class.java)
+    // Newer versions would otherwise offer to share just one app.
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+    } else {
+        manager.createScreenCaptureIntent()
+    }
+}
+
+/** For TVs that can't show the phone through this app, but may well know Chromecast or Miracast. */
+@Composable
+private fun SystemCastDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cast your phone") },
+        text = {
+            Text(
+                "Casting from this app needs TV Remotr Receiver 1.4 or newer on the TV, and its entry selected here. " +
+                    "If your TV has Chromecast or Miracast, you can use Android's own casting instead.",
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    try {
+                        context.startActivity(Intent(AndroidSettings.ACTION_CAST_SETTINGS))
+                    } catch (_: ActivityNotFoundException) {
+                        context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
+                    }
+                },
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Android's casting") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Close") } },
+    )
 }
 
 @Composable

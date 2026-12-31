@@ -94,13 +94,15 @@ fun MoreSheet(
     onChoose: () -> Unit,
     recording: Boolean,
     onCapture: (CaptureAction) -> Unit,
+    casting: Boolean,
+    onCast: () -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState()) {
-        MoreContent(apps, choices, onChoose, recording, onCapture, onLaunch, onAddApp, onRemoveApp)
+        MoreContent(apps, choices, onChoose, recording, onCapture, casting, onCast, onLaunch, onAddApp, onRemoveApp)
     }
 }
 
@@ -111,6 +113,8 @@ internal fun MoreContent(
     onChoose: () -> Unit,
     recording: Boolean,
     onCapture: (CaptureAction) -> Unit,
+    casting: Boolean,
+    onCast: () -> Unit,
     onLaunch: (AppShortcut) -> Unit,
     onAddApp: (AppShortcut) -> Unit,
     onRemoveApp: (AppShortcut) -> Unit,
@@ -123,7 +127,7 @@ internal fun MoreContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Apps(apps, choices, onChoose, onLaunch, onAddApp, onRemoveApp)
-        ScreenCaptures(recording, onCapture)
+        TvScreen(recording, onCapture, casting, onCast)
         KeyGrid("Colors", ColorKeys)
         KeyGrid("Watching", Watching)
         KeyGrid("Inputs", Inputs)
@@ -289,9 +293,15 @@ internal fun suggestedName(packageName: String): String {
 }
 
 @Composable
-private fun ScreenCaptures(recording: Boolean, onCapture: (CaptureAction) -> Unit) {
+private fun TvScreen(recording: Boolean, onCapture: (CaptureAction) -> Unit, casting: Boolean, onCast: () -> Unit) {
     SectionTitle("TV screen")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CaptionedButton(
+            if (casting) R.drawable.ic_stop else R.drawable.ic_cast,
+            if (casting) "Stop casting" else "Cast phone",
+            Modifier.weight(1f),
+            onClick = onCast,
+        )
         CaptionedButton(R.drawable.ic_screenshot, "Screenshot", Modifier.weight(1f)) {
             onCapture(CaptureAction.Screenshot)
         }
